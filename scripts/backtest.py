@@ -10,7 +10,7 @@ import json, os, time, datetime as dt
 
 TW = dt.timezone(dt.timedelta(hours=8))
 H = 20  # 看之後幾個交易日
-VER = 23  # 回測程式版本；改版時自動重跑
+VER = 24  # 回測程式版本；改版時自動重跑
 
 
 def frames(series, dates):
@@ -314,7 +314,7 @@ def run(series, dates):
             nq = np.array([np.nan if v is None else v for v in build_global.aligned(list(C.index), "nq")], float)
             nq20 = np.r_[np.full(20, np.nan), (nq[20:] / nq[:-20] - 1) * 100]
             bc = lambda a: pd.DataFrame(np.repeat(a[:, None], C.shape[1], axis=1), index=C.index, columns=C.columns)
-            F["vix"], F["nq20"] = bc(vx), bc(nq20)
+            # 不放進模型：20 年測試，加入後前 10% 準確度變高，但資金模擬變差（6.82→5.61 倍）、部分年份名單變得極端，只做參考
             liq = (C * V.rolling(20).mean() / 1e5 >= LIQ) & valid
             ro = (C.shift(-H) / O.shift(-1) - 1 - COST).where(liq & (O.shift(-1) > 0))
             ro_m, ro_w = ro.mean(axis=1).values * 100, ((ro > 0).sum(axis=1) / ro.notna().sum(axis=1)).values * 100
