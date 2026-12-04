@@ -13,6 +13,7 @@ on:
       - scripts/build_adjust.py
       - scripts/build_margin.py
       - scripts/build_fx.py
+      - scripts/build_global.py
       - scripts/backtest.py
       - .github/workflows/lowbase.yml
 
