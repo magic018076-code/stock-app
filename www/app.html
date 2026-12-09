@@ -278,7 +278,7 @@ async function nativeReq(url,method,body,ms){
   let j=r.data;if(typeof j==="string"){j=j.trim();if(!/^[\[{"]/.test(j))throw new Error("回傳不是資料（"+j.slice(0,40).replace(/\s+/g," ")+"）");j=JSON.parse(j);if(typeof j==="string")j=JSON.parse(j)}
   return j;
 }
-async function getJSON(url,ms=20000){
+async function getJSON(url,ms){ms=ms||(/tpex\.org\.tw\/openapi/.test(url)?40000:20000);   // 櫃買中心開放資料常超過 20 秒
   if(NH()){try{return await nativeReq(url,"GET",null,ms)}catch(e){if(!/not implemented|not available/i.test(e.message))throw e}}
   netMode=netMode||"網頁";const r=await withTO(fetch(url,{headers:hdrs(url)}),ms);if(!r.ok)throw new Error("HTTP "+r.status);let j=await r.json();if(typeof j==="string")j=JSON.parse(j.trim());return j}
 async function postJSON(url,body,ms=15000){
@@ -288,7 +288,7 @@ function openUrl(u){try{if(window.Capacitor&&Capacitor.Plugins.Browser){Capacito
 const IND={"01":"水泥","02":"食品","03":"塑膠","04":"紡織纖維","05":"電機機械","06":"電器電纜","08":"玻璃陶瓷","09":"造紙","10":"鋼鐵","11":"橡膠","12":"汽車","14":"建材營造","15":"航運","16":"觀光餐旅","17":"金融保險","18":"貿易百貨","19":"綜合","20":"其他","21":"化學","22":"生技醫療","23":"油電燃氣","24":"半導體","25":"電腦及週邊","26":"光電","27":"通信網路","28":"電子零組件","29":"電子通路","30":"資訊服務","31":"其他電子","32":"文化創意","33":"農業科技","34":"電子商務","35":"綠能環保","36":"數位雲端","37":"運動休閒","38":"居家生活","80":"管理股票","91":"存託憑證"};
 const indName=v=>{v=String(v??"").trim();if(!v)return"";return IND[v.padStart(2,"0")]||v};
 
-const UI_V=56; // 介面版本，要和 ota.json 一致
+const UI_V=57; // 介面版本，要和 ota.json 一致
 /* ===== 狀態 ===== */
 let S=Object.assign({swap:false,auto:true,int:10,fs:"m"},store.get("settings",{}));
 if(S.int===20&&!S.intSet)S.int=10; // 舊預設 20 秒改成 10 秒（使用者自己選過的不動）
@@ -347,13 +347,14 @@ async function tpexDailyAlt(){
 }
 async function loadInfo(force){
   info=await cached("info",20,async()=>{
-    const [l,o]=await Promise.allSettled([getJSON("https://openapi.twse.com.tw/v1/opendata/t187ap03_L"),getJSON("https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap03_O")]);
+    const [l,o]=await Promise.allSettled([getJSON("https://openapi.twse.com.tw/v1/opendata/t187ap03_L",40000),getJSON("https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap03_O",40000)]);   // 櫃買開放資料常超過 20 秒
     const out={};let nl=0,no=0;
     if(l.status==="fulfilled")for(const r of l.value){const c=String(r["公司代號"]).trim();nl++;out[c]=["上市",indName(r["產業別"]),rocDate(r["上市日期"]),r["公司名稱"],r["董事長"],num(r["實收資本額"]),(r["網址"]||"").trim(),r["公司簡稱"]]}
     if(o.status==="fulfilled")for(const r of o.value){const c=String(r.SecuritiesCompanyCode).trim();no++;out[c]=["上櫃",indName(r.SecuritiesIndustryCode),rocDate(r.DateOfListing),r.CompanyName,r.Chairman,num(r["Paidin.Capital.NTDollars"]),(r.WebAddress||"").trim(),r.CompanyAbbreviation]}
     if(!nl&&!no)throw new Error([l,o].map(x=>x.status==="rejected"?(x.reason&&x.reason.message||"失敗"):"無資料").join("／"));
     return {rows:out,nl:l.status==="fulfilled"?nl:null,no:o.status==="fulfilled"?no:null};
   },force);
+  if(info&&(info.nl===null||info.no===null))store.del("c_info");   // 只抓到一個市場：不要快取 20 小時，下次再試
   const h=store.get("otcHist",{});if(info.no){h[today()]=info.no;store.set("otcHist",h)}
 }
 async function loadNews(force){
