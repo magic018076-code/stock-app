@@ -6,7 +6,7 @@
 盤整長度的定義：從最近一個交易日往回推，收盤價的（最高－最低）／最低 一直維持在 X% 以內的交易日數。
 X 分別算 10、15、20、25、30%，App 端再讓使用者挑。
 """
-import gzip, json, os, sys, time, datetime as dt, urllib.request, urllib.error
+import gzip, json, os, re, sys, time, datetime as dt, urllib.request, urllib.error
 
 UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130 Mobile Safari/537.36"
 HIST = "cache/hist.json.gz"
@@ -52,6 +52,14 @@ def col(fields, names, default):
     return default
 
 
+def okcode(c):
+    """一般股票（4 位數）或 ETF（00 開頭，例如 0050、00878、006208、00631L）"""
+    return (len(c) == 4 and c.isdigit()) or bool(re.fullmatch(r"00\d{2,4}[A-Z]?", c))
+
+
+ETF = lambda c: c.startswith("00")
+
+
 def fetch_twse(d):
     j = get(f"https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX?date={d:%Y%m%d}&type=ALLBUT0999&response=json")
     if j is None:
@@ -64,7 +72,7 @@ def fetch_twse(d):
     iv, io, ih, il, ic = col(f, ["成交股數"], 2), col(f, ["開盤價"], 5), col(f, ["最高價"], 6), col(f, ["最低價"], 7), col(f, ["收盤價"], 8)
     for r in (t or {}).get("data", []):
         c = str(r[0]).strip()
-        if len(c) != 4 or not c.isdigit() or len(r) <= max(iv, io, ih, il, ic):
+        if not okcode(c) or len(r) <= max(iv, io, ih, il, ic):
             continue
         o, h, l, cl, v = n(r[io]), n(r[ih]), n(r[il]), n(r[ic]), n(r[iv])
         if cl is None:
@@ -83,7 +91,7 @@ def fetch_tpex(d):
     ic, io, ih, il, iv = col(f, ["收盤"], 2), col(f, ["開盤"], 4), col(f, ["最高"], 5), col(f, ["最低"], 6), col(f, ["成交股數"], 8)
     for r in t.get("data", []):
         c = str(r[0]).strip()
-        if len(c) != 4 or not c.isdigit() or len(r) <= max(iv, io, ih, il, ic):
+        if not okcode(c) or len(r) <= max(iv, io, ih, il, ic):
             continue
         cl, o, h, l, v = n(r[ic]), n(r[io]), n(r[ih]), n(r[il]), n(r[iv])
         if cl is None:
@@ -145,11 +153,46 @@ def update(h):
         print(" ", k, len(a), "檔", flush=True)
         if fetched % 400 == 0:
             h["closed"] = sorted(closed); save_hist(h)
+    etf_backfill(h)
     # 只保留需要的期間
     cut = (today - dt.timedelta(days=DAYS_BACK + 10)).isoformat()
     h["days"] = {k: v for k, v in h["days"].items() if k >= cut}
     h["closed"] = sorted(c for c in closed if c >= cut)
     return h
+
+
+def etf_backfill(h):
+    """以前只存一般股票，ETF 的歷史要把每一天重新抓一次補上（新抓的日子本來就有 ETF）。
+    排程那兩輪只補 15 分鐘，先發布當天資料；接力輪次每輪 2.5 小時，還沒補完寫 more.flag。"""
+    done = set(h.get("etf_done", []))
+    new_days = [k for k, v in h["days"].items() if any(ETF(c) for c in v)]
+    done.update(new_days)
+    todo = sorted((k for k in h["days"] if k not in done), reverse=True)
+    budget = int(os.environ.get("ETF_SECS") or ("9000" if os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch" else "900"))
+    t0, n = time.time(), 0
+    for k in todo:
+        if time.time() - t0 > budget:
+            break
+        d = dt.date.fromisoformat(k)
+        a = fetch_twse(d); time.sleep(SLEEP)
+        b = fetch_tpex(d); time.sleep(SLEEP)
+        if a is None or b is None:
+            print(" ", k, "ETF 抓取失敗，下次重試", flush=True)
+            continue
+        add = {c: v for c, v in {**a, **b}.items() if ETF(c)}
+        h["days"][k].update(add)
+        done.add(k); n += 1
+        if n % 20 == 0:
+            print(f"  ETF {k}：{len(add)} 檔（已補 {n} 天）", flush=True)
+        if n % 300 == 0:
+            h["etf_done"] = sorted(done); save_hist(h)
+    left = len([k for k in h["days"] if k not in done])
+    h["etf_done"] = sorted(d for d in done if d in h["days"])
+    print(f"ETF 歷史：已補 {len(h['etf_done'])} 天，還有 {left} 天", flush=True)
+    if left:
+        os.makedirs("cache", exist_ok=True)
+        with open("cache/more.flag", "a") as f:
+            f.write("etf")
 
 
 def trail_len(closes, pct):
@@ -230,12 +273,11 @@ def adj_series(h, ev):
     # 只可能是沒抓到的減資、合併換股等（例如上櫃減資）。新掛牌前 5 天沒有漲跌幅限制，不處理。
     fixed = 0
     for c, rows in series.items():
-        if c.startswith("00"):
-            continue
+        lim = 0.35 if ETF(c) else 0.11       # ETF：槓桿、海外 ETF 漲跌可能超過 11%，只處理分割（例如 0050 一拆四）
         k = len(rows) - 1
         while k >= 1:
             a_, b_ = rows[k - 1][6], rows[k][6]
-            if a_ and b_ and k >= 6 and abs(b_ / a_ - 1) > 0.11:
+            if a_ and b_ and k >= 6 and abs(b_ / a_ - 1) > lim:
                 ratio = b_ / a_
                 for r in rows[:k]:
                     r[3], r[4], r[5], r[6] = r[3] * ratio, r[4] * ratio, r[5] * ratio, r[6] * ratio

@@ -56,13 +56,13 @@ def fetch_range(a, b):
     time.sleep(3)
     for r in (j or {}).get("data", []) if (j or {}).get("stat") == "OK" else []:
         d, c, p0, p1 = roc(r[0]), str(r[1]).strip(), n(r[3]), n(r[4])
-        if d and p0 and p1 and re.fullmatch(r"\d{4}", c):
+        if d and p0 and p1 and re.fullmatch(r"\d{4}|00\d{2,4}[A-Z]?", c):
             ev.append((c, d, p1 / p0))
     j = getj(f"https://www.twse.com.tw/rwd/zh/reducation/TWTAUU?startDate={a:%Y%m%d}&endDate={b:%Y%m%d}&response=json")
     time.sleep(3)
     for r in (j or {}).get("data", []) if (j or {}).get("stat") == "OK" else []:
         d, c, p0, p1 = roc(r[0]), str(r[1]).strip(), n(r[3]), n(r[4])
-        if d and p0 and p1 and re.fullmatch(r"\d{4}", c):
+        if d and p0 and p1 and re.fullmatch(r"\d{4}|00\d{2,4}[A-Z]?", c):
             ev.append((c, d, p1 / p0))
     # 櫃買中心一次最多抓約半年
     s = a
@@ -73,7 +73,7 @@ def fetch_range(a, b):
         t = ((j or {}).get("tables") or [{}])[0]
         for r in t.get("data", []):
             d, c, p0, p1 = roc(r[0]), str(r[1]).strip(), n(r[3]), n(r[4])
-            if d and p0 and p1 and re.fullmatch(r"\d{4}", c):
+            if d and p0 and p1 and re.fullmatch(r"\d{4}|00\d{2,4}[A-Z]?", c):
                 ev.append((c, d, p1 / p0))
         s = e + dt.timedelta(days=1)
     return ev
@@ -88,6 +88,8 @@ def update(first_date):
                 db = json.load(f)
         except Exception:
             pass
+    if not db.get("etf"):          # 以前只存一般股票的事件，重抓一次把 ETF 的配息、分割也存進來
+        db["done"], db["etf"] = [], 1
     today = dt.datetime.now(TW).date()
     y0 = int(first_date[:4])
     ranges = []
