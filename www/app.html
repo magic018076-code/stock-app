@@ -288,7 +288,7 @@ function openUrl(u){try{if(window.Capacitor&&Capacitor.Plugins.Browser){Capacito
 const IND={"01":"水泥","02":"食品","03":"塑膠","04":"紡織纖維","05":"電機機械","06":"電器電纜","08":"玻璃陶瓷","09":"造紙","10":"鋼鐵","11":"橡膠","12":"汽車","14":"建材營造","15":"航運","16":"觀光餐旅","17":"金融保險","18":"貿易百貨","19":"綜合","20":"其他","21":"化學","22":"生技醫療","23":"油電燃氣","24":"半導體","25":"電腦及週邊","26":"光電","27":"通信網路","28":"電子零組件","29":"電子通路","30":"資訊服務","31":"其他電子","32":"文化創意","33":"農業科技","34":"電子商務","35":"綠能環保","36":"數位雲端","37":"運動休閒","38":"居家生活","80":"管理股票","91":"存託憑證"};
 const indName=v=>{v=String(v??"").trim();if(!v)return"";return IND[v.padStart(2,"0")]||v};
 
-const UI_V=50; // 介面版本，要和 ota.json 一致
+const UI_V=51; // 介面版本，要和 ota.json 一致
 /* ===== 狀態 ===== */
 let S=Object.assign({swap:false,auto:true,int:10,fs:"m"},store.get("settings",{}));
 if(S.int===20&&!S.intSet)S.int=10; // 舊預設 20 秒改成 10 秒（使用者自己選過的不動）
@@ -672,7 +672,7 @@ function futBox(){const u=aiD&&aiD.fut;if(!u||typeof u.f!=="number")return "";
   let sp="";if(h.length>10){const W=340,H=40,mn=Math.min(0,...h.map(r=>r[1])),mx=Math.max(0,...h.map(r=>r[1])),x=i=>i/(h.length-1)*W,y=v=>H-(v-mn)/((mx-mn)||1)*H;
     sp=`<svg viewBox="0 0 ${W} ${H+12}" style="width:100%;margin-top:6px"><line x1="0" x2="${W}" y1="${y(0)}" y2="${y(0)}" stroke="#555" stroke-dasharray="3 3"/><path d="${h.map((r,i)=>(i?"L":"M")+x(i).toFixed(1)+","+y(r[1]).toFixed(1)).join("")}" fill="none" stroke="#9fd2ff" stroke-width="1.5"/><text x="0" y="${H+11}" fill="#777" font-size="9">${kd(h[0][0]).slice(5)}</text><text x="${W}" y="${H+11}" fill="#777" font-size="9" text-anchor="end">${kd(h[h.length-1][0]).slice(5)}・外資淨未平倉（虛線＝0）</text></svg>`}
   return `<details class="btbox"><summary>📉 外資台指期：<b style="color:${col}">${lab} ${fmtC(Math.abs(u.f),0)} 口</b>・5 日 ${n(u.c5)}・近 2 年第 ${u.pr} 百分位</summary>
-   <div style="padding-top:6px;line-height:1.7">外資在台指期貨的多空未平倉淨額（正＝押多、負＝押空），可以看出外資對台股後市的看法和避險程度。近 20 日變化 ${n(u.c20)} 口；近 2 年最空 ${fmtC(u.mn,0)}、最多 ${fmtC(u.mx,0)} 口。投信 ${n(u.t)}、自營商 ${n(u.d)} 口（${esc(u.date)}）。</div>${sp}
+   <div style="padding-top:6px;line-height:1.7">外資在台指期貨的多空未平倉淨額（正＝押多、負＝押空），可以看出外資對台股後市的看法和避險程度。近 20 日變化 ${n(u.c20)} 口；近 2 年最空 ${fmtC(u.mn,0)}、最多 ${fmtC(u.mx,0)} 口。投信 ${n(u.t)}、自營商 ${n(u.d)} 口，<b>三大法人合計 ${n(u.f+u.t+u.d)} 口</b>（${esc(u.date)}）。外資空單有一部分是避險或套利，要和投信、自營商一起看，合計才是法人整體的多空方向。</div>${sp}
    <div class="foot" style="padding:4px 0 0">期交所只提供約 2 年的歷史，還不能用 20 年資料驗證準不準，<b>只當參考</b>，沒有放進選股模型。</div></details>`}
 function crashBox(){if(!aiD||!aiD.crash||aiD.crash.ys==null)return "";const c=aiD.crash;
   return c.on?`<div class="light" style="border-color:#ff5a4a"><div class="lt"><b style="color:#ff5a4a">⚠ 大盤急跌警示：建議張數減半</b><span>年線 20 日 ${pct(c.ys,1)}</span></div><div class="ld">全市場平均的年線（250 日均線）正在往下彎，代表可能是「跌了還會再跌」的空頭。${crashCmp()}所以下面的張數已經自動減半（每筆最多賠 0.5%），請更嚴格執行停損。</div></div>`

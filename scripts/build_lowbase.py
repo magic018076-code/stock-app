@@ -243,6 +243,13 @@ def adj_series(h, ev):
             k -= 1
     if fixed:
         print(f"自動還原資料斷層：{fixed} 處", flush=True)
+    # 沒有成交的日子：早年櫃買中心把價格記成 0，不是真的價格，移除（要在還原之後做，才不會被誤判成資料斷層）
+    zero = 0
+    for c in list(series):
+        rows = [r for r in series[c] if r[6] and r[6] > 0]
+        zero += len(series[c]) - len(rows)
+        series[c] = rows
+    print(f"移除沒有成交（價格為 0）的資料：{zero} 筆", flush=True)
     return series
 
 
