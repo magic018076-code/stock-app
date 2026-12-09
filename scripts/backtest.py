@@ -616,6 +616,7 @@ def fit_model(F, fwd, fmx, U, dates, split="2023-01-01", end=None, quiet=False):
     return res
 
 
+PREV_PLAN = None   # 上一次使用的停損／目標倍數（maybe_run 設定）
 COST = 0.00585   # 買賣手續費 0.1425%×2 ＋ 證交稅 0.3%
 LIQ = 0.2        # 日均成交金額至少 0.2 億（2,000 萬）才推薦
 TIERS = (("s", 0, 3), ("b", 3, 6), ("w", 6, 12))   # 依當天排名：前 3%、3～6%、6～12%
@@ -1118,6 +1119,15 @@ def plan_backtest(O, Hh, L, C, V, si, sj, ss, dates, breadth):
             if best is None or key > best[0]:
                 best = (key, ks, kt)
     _, ks, kt = best or (0, 2.5, 4.0)   # 沒有任何可進場的日子時用預設值
+    # 穩定機制：各組合常常差不到 0.1，新資料一進來就換參數會讓停損價大幅跳動。
+    # 新的組合要比目前使用的明顯好（綜合分數多 0.2 以上）才換。
+    if PREV_PLAN and best:
+        pk = next((g for g in grid if g[0] == PREV_PLAN[0] and g[1] == PREV_PLAN[1]), None)
+        if pk:
+            pkey = pk[2]["avg"] + 0.5 * pk[2]["worst"]
+            if best[0] - pkey < 0.2:
+                ks, kt = PREV_PLAN
+                print(f"  停損／目標沿用 {ks}／{kt}（最佳 {best[1]}／{best[2]} 只多 {best[0] - pkey:.2f}）", flush=True)
     out = {"ks": ks, "kt": kt, "hold": HOLD, "cost": COST * 100, "liq": LIQ, "grid": grid, "tiers": {}, "years": [], "states": []}
 
     def episodes(days_idx):
@@ -1345,6 +1355,12 @@ def maybe_run(series, dates, force=False):
     if old and nm - old.get("nm", 0) > 300:            # 融資券資料補多了也重跑
         stale = True
     if stale:
+        global PREV_PLAN
+        try:
+            pp = (old or {}).get("plan") or {}
+            PREV_PLAN = (pp["ks"], pp["kt"]) if "ks" in pp else None
+        except Exception:
+            PREV_PLAN = None
         try:
             old = run(series, dates)
             old["ni"] = ni
