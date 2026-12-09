@@ -7,8 +7,6 @@ jobs:
       - run: |
           set +e
           UA="Mozilla/5.0 (Linux; Android 14) Chrome/130"
-          for d in 2012/05/02 2012/11/15 2013/05/02 2013/09/10 2014/05/02 2014/05/07 2014/08/20; do
-            echo -n "TPEX $d "; curl -s -m 40 -A "$UA" "https://www.tpex.org.tw/www/zh-tw/insti/dailyTrade?type=Daily&sect=EW&date=$d&response=json" | python3 -c "import json,sys;j=json.load(sys.stdin);print([len((t or {}).get('data',[])) for t in j.get('tables',[])], j.get('stat'))"; sleep 3; done
-          for f in "102_1" "103_6" "105_1"; do echo -n "REV $f "; curl -s -m 40 -A "$UA" "https://mopsov.twse.com.tw/server-java/FileDownLoad?step=9&functionName=show_file2&filePath=%2Ft21%2Fsii%2F&fileName=t21sc03_$f.csv" | head -c 120 | tr '\n' ' '; echo; sleep 3; done
-          for c in "TXF" ""; do echo "=== TAIFEX [$c]"; curl -s -m 40 -A "$UA" -X POST "https://www.taifex.com.tw/cht/3/futContractsDateDown" --data-urlencode "queryStartDate=2026/12/01" --data-urlencode "queryEndDate=2026/12/08" --data-urlencode "commodityId=$c" -o g.csv; python3 -c "b=open('g.csv','rb').read();print(len(b));print(b[:700].decode('big5','replace'))" | head -12; sleep 3; done
-          echo "=== TAIFEX page"; curl -s -m 40 -A "$UA" "https://www.taifex.com.tw/cht/3/futContractsDate" | grep -oiE "name=\"[a-zA-Z]+\"" | sort -u | head -20
+          for r in "2008/01/02 2008/01/31" "2012/06/01 2012/06/30" "2016/06/01 2016/06/30" "2020/06/01 2020/06/30" "2023/12/01 2023/12/31" "2025/01/01 2025/12/31"; do set -- $r
+            echo -n "FUT $1~$2 "; curl -s -m 60 -A "$UA" -X POST "https://www.taifex.com.tw/cht/3/futContractsDateDown" --data-urlencode "queryStartDate=$1" --data-urlencode "queryEndDate=$2" --data-urlencode "commodityId=TXF" -o g.csv; python3 -c "
+          b=open('g.csv','rb').read().decode('big5','replace').splitlines();print(len(b), b[1][:120] if len(b)>1 else b[:1])"; sleep 3; done
