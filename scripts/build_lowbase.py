@@ -164,8 +164,9 @@ def update(h):
 def etf_backfill(h):
     """以前只存一般股票，ETF 的歷史要把每一天重新抓一次補上（新抓的日子本來就有 ETF）。
     排程那兩輪只補 15 分鐘，先發布當天資料；接力輪次每輪 2.5 小時，還沒補完寫 more.flag。"""
-    done = set(h.get("etf_done", []))
-    new_days = [k for k, v in h["days"].items() if any(ETF(c) for c in v)]
+    done = set(h.get("etf_done2", []))
+    # 0050、0056 這種 4 位數 ETF 以前就有存，要用「有沒有 5 位數以上的 ETF（00878、006208…）」判斷這天補過沒
+    new_days = [k for k, v in h["days"].items() if any(ETF(c) and len(c) > 4 for c in v)]
     done.update(new_days)
     todo = sorted((k for k in h["days"] if k not in done), reverse=True)
     budget = int(os.environ.get("ETF_SECS") or ("9000" if os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch" else "900"))
@@ -185,10 +186,11 @@ def etf_backfill(h):
         if n % 20 == 0:
             print(f"  ETF {k}：{len(add)} 檔（已補 {n} 天）", flush=True)
         if n % 300 == 0:
-            h["etf_done"] = sorted(done); save_hist(h)
+            h["etf_done2"] = sorted(done); save_hist(h)
     left = len([k for k in h["days"] if k not in done])
-    h["etf_done"] = sorted(d for d in done if d in h["days"])
-    print(f"ETF 歷史：已補 {len(h['etf_done'])} 天，還有 {left} 天", flush=True)
+    h["etf_done2"] = sorted(d for d in done if d in h["days"])
+    h.pop("etf_done", None)
+    print(f"ETF 歷史：已補 {len(h['etf_done2'])} 天，還有 {left} 天", flush=True)
     if left:
         os.makedirs("cache", exist_ok=True)
         with open("cache/more.flag", "a") as f:
