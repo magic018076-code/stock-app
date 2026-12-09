@@ -288,7 +288,7 @@ function openUrl(u){try{if(window.Capacitor&&Capacitor.Plugins.Browser){Capacito
 const IND={"01":"水泥","02":"食品","03":"塑膠","04":"紡織纖維","05":"電機機械","06":"電器電纜","08":"玻璃陶瓷","09":"造紙","10":"鋼鐵","11":"橡膠","12":"汽車","14":"建材營造","15":"航運","16":"觀光餐旅","17":"金融保險","18":"貿易百貨","19":"綜合","20":"其他","21":"化學","22":"生技醫療","23":"油電燃氣","24":"半導體","25":"電腦及週邊","26":"光電","27":"通信網路","28":"電子零組件","29":"電子通路","30":"資訊服務","31":"其他電子","32":"文化創意","33":"農業科技","34":"電子商務","35":"綠能環保","36":"數位雲端","37":"運動休閒","38":"居家生活","80":"管理股票","91":"存託憑證"};
 const indName=v=>{v=String(v??"").trim();if(!v)return"";return IND[v.padStart(2,"0")]||v};
 
-const UI_V=49; // 介面版本，要和 ota.json 一致
+const UI_V=50; // 介面版本，要和 ota.json 一致
 /* ===== 狀態 ===== */
 let S=Object.assign({swap:false,auto:true,int:10,fs:"m"},store.get("settings",{}));
 if(S.int===20&&!S.intSet)S.int=10; // 舊預設 20 秒改成 10 秒（使用者自己選過的不動）
@@ -666,6 +666,14 @@ function glbBox(){const g=aiD&&aiD.glob;if(!g||typeof g.vix!=="number")return ""
    <div style="padding-top:6px;line-height:1.7">台股常跟著前一晚的美股走。<b>VIX</b> 是美股的恐慌指數（20 以下平靜、30 以上極度恐慌）。這裡用 20 年資料統計「美股處在什麼狀態時」，之後 20 天台股全部有流動性股票的平均報酬（隔天開盤買、扣成本），分成${grp==="green"?"<b>大盤綠燈時</b>":"<b>大盤非綠燈時</b>"}來看。${typeof g.nq1==="number"?`那斯達克前一晚 ${pct(g.nq1,2)}。`:""}</div>
    ${tb(V,cv,"VIX")}${tb(N,cn,"那斯達克 20 日 %")}
    <div class="foot" style="padding:4px 0 0">美股只是輔助參考，主要還是看大盤燈號。資料來源：美國聯準會 FRED（美股收盤後隔天更新）。</div></details>`}
+// 外資台指期未平倉（期交所只能下載約 2 年，不能做 20 年驗證，只當參考）
+function futBox(){const u=aiD&&aiD.fut;if(!u||typeof u.f!=="number")return "";
+  const n=x=>(x>0?"+":"")+fmtC(x,0),lab=u.f>=0?"淨多單":"淨空單",col=u.f>=0?"var(--up)":"var(--down)",h=u.h||[];
+  let sp="";if(h.length>10){const W=340,H=40,mn=Math.min(0,...h.map(r=>r[1])),mx=Math.max(0,...h.map(r=>r[1])),x=i=>i/(h.length-1)*W,y=v=>H-(v-mn)/((mx-mn)||1)*H;
+    sp=`<svg viewBox="0 0 ${W} ${H+12}" style="width:100%;margin-top:6px"><line x1="0" x2="${W}" y1="${y(0)}" y2="${y(0)}" stroke="#555" stroke-dasharray="3 3"/><path d="${h.map((r,i)=>(i?"L":"M")+x(i).toFixed(1)+","+y(r[1]).toFixed(1)).join("")}" fill="none" stroke="#9fd2ff" stroke-width="1.5"/><text x="0" y="${H+11}" fill="#777" font-size="9">${kd(h[0][0]).slice(5)}</text><text x="${W}" y="${H+11}" fill="#777" font-size="9" text-anchor="end">${kd(h[h.length-1][0]).slice(5)}・外資淨未平倉（虛線＝0）</text></svg>`}
+  return `<details class="btbox"><summary>📉 外資台指期：<b style="color:${col}">${lab} ${fmtC(Math.abs(u.f),0)} 口</b>・5 日 ${n(u.c5)}・近 2 年第 ${u.pr} 百分位</summary>
+   <div style="padding-top:6px;line-height:1.7">外資在台指期貨的多空未平倉淨額（正＝押多、負＝押空），可以看出外資對台股後市的看法和避險程度。近 20 日變化 ${n(u.c20)} 口；近 2 年最空 ${fmtC(u.mn,0)}、最多 ${fmtC(u.mx,0)} 口。投信 ${n(u.t)}、自營商 ${n(u.d)} 口（${esc(u.date)}）。</div>${sp}
+   <div class="foot" style="padding:4px 0 0">期交所只提供約 2 年的歷史，還不能用 20 年資料驗證準不準，<b>只當參考</b>，沒有放進選股模型。</div></details>`}
 function crashBox(){if(!aiD||!aiD.crash||aiD.crash.ys==null)return "";const c=aiD.crash;
   return c.on?`<div class="light" style="border-color:#ff5a4a"><div class="lt"><b style="color:#ff5a4a">⚠ 大盤急跌警示：建議張數減半</b><span>年線 20 日 ${pct(c.ys,1)}</span></div><div class="ld">全市場平均的年線（250 日均線）正在往下彎，代表可能是「跌了還會再跌」的空頭。${crashCmp()}所以下面的張數已經自動減半（每筆最多賠 0.5%），請更嚴格執行停損。</div></div>`
    :`<div class="foot" style="padding:6px 12px;border-bottom:1px solid var(--line)">✅ 大盤急跌警示：<b>無</b>（全市場年線 20 日變化 ${pct(c.ys,1)}，距一年高點 ${pct(c.dd,1)}）。年線往下彎超過 1% 時會自動把建議張數減半。</div>`}
@@ -687,7 +695,7 @@ function renderSuggest(){
   const T=((P.states||[]).find(x=>x[0]===stn)||[])[3]||{};
   // 大盤燈號：決定今天該不該進場
   h+=`<div class="light" style="border-color:${SI[1]}"><div class="lt"><i style="background:${SI[1]}"></i><b style="color:${SI[1]}">${SI[0]}</b><span>大盤站上季線 ${F(aiD.breadth,0)}%</span></div>
-   <div class="ld">${SI[2]}${T.n?`<br>歷史上這種燈號進場（${T.ndays} 個交易日、${T.nepi} 個波段）：<b>勝率 ${F(T.win,0)}%、平均每筆 ${pct(T.avg,1)}</b>`:""}</div>${bhSpark()}</div>`+crashBox()+fxBox()+glbBox();
+   <div class="ld">${SI[2]}${T.n?`<br>歷史上這種燈號進場（${T.ndays} 個交易日、${T.nepi} 個波段）：<b>勝率 ${F(T.win,0)}%、平均每筆 ${pct(T.avg,1)}</b>`:""}</div>${bhSpark()}</div>`+crashBox()+fxBox()+glbBox()+futBox();
   if(P.states){
     h+=`<div class="pstat"><div><span>歷史勝率</span><b>${F(T.win,0)}%</b></div><div><span>平均每筆</span><b class="${cls(T.avg)}">${pct(T.avg,1)}</b></div><div><span>最多套牢</span><b class="down">${pct(T.mae,1)}</b></div><div><span>賠時平均</span><b class="down">${pct(T.al,1)}</b></div></div>`;
     h+=`<details class="btbox"><summary>📊 燈號和計畫怎麼來的？準不準？</summary><div style="padding-top:6px;line-height:1.7">

@@ -122,7 +122,9 @@ def fetch_rev_latest(rev):
 
 
 DEAD = set()  # 這次執行中連不上的網站，不再嘗試
-REV_MONTHS = 120  # 月營收保留 10 年
+REV_FROM = 2013   # 公開資訊觀測站的月營收檔從 2013 年（民國 102 年）開始有
+_now = dt.datetime.now(dt.timezone(dt.timedelta(hours=8)))
+REV_MONTHS = (_now.year - REV_FROM) * 12 + _now.month - 1  # 從 2013 年 1 月到上個月
 
 
 def fetch_rev_month(ym):

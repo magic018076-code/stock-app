@@ -134,6 +134,13 @@ def margin_frames(C):
     return out
 
 
+def _load_json(p):
+    try:
+        return json.load(open(p, encoding="utf-8"))
+    except Exception:
+        return None
+
+
 def fx_series(dates):
     """美元／新台幣匯率對齊交易日（沒有的日子用前一天），回傳 numpy 陣列"""
     import numpy as np
@@ -1528,7 +1535,7 @@ def score_today(series, dates, fund=None, ind=None, top=150, warn=None):
     recs = [r for r in rows if r.get("tier")]
     track = update_track(series, last, recs if state in GO else [])   # 紅燈的日子不算推薦
     keep = {r["c"] for r in rows[:top]} | {r["c"] for r in recs}
-    res = {"date": last, "plan": {k: plan.get(k) for k in ("ks", "kt", "hold", "cost", "liq", "tiers", "years", "states", "valid")} if plan else None, "track": track, "state": state, "crash": crash, "fx": fxo, "glob": gl, "mn10": round(mn10, 1), "model_test": m.get("test"), "dec": m.get("test_dec"), "base": m.get("test_base"),
+    res = {"date": last, "plan": {k: plan.get(k) for k in ("ks", "kt", "hold", "cost", "liq", "tiers", "years", "states", "valid")} if plan else None, "track": track, "state": state, "crash": crash, "fx": fxo, "glob": gl, "fut": _load_json("cache/fut_sum.json"), "mn10": round(mn10, 1), "model_test": m.get("test"), "dec": m.get("test_dec"), "base": m.get("test_base"),
            "top5": m.get("test_top5"), "top10": m.get("test_top"), "wf": m.get("wf"), "breadth": round(breadth, 1), "bh": bh,
            "items": [r for r in rows if r["c"] in keep], "n": len(rows), "nliq": len(liquid)}
     os.makedirs("out", exist_ok=True)

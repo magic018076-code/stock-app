@@ -14,6 +14,7 @@ on:
       - scripts/build_margin.py
       - scripts/build_fx.py
       - scripts/build_global.py
+      - scripts/build_futures.py
       - scripts/backtest.py
       - .github/workflows/lowbase.yml
 
