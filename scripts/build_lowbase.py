@@ -168,6 +168,7 @@ def etf_backfill(h):
     # 0050、0056 這種 4 位數 ETF 以前就有存，要用「有沒有 5 位數以上的 ETF（00878、006208…）」判斷這天補過沒
     new_days = [k for k, v in h["days"].items() if any(ETF(c) and len(c) > 4 for c in v)]
     done.update(new_days)
+    done.update(k for k in h["days"] if k < "2010-01-01")   # 5 位數以上代號的 ETF 最早 2011 年左右才掛牌，之前不用補
     todo = sorted((k for k in h["days"] if k not in done), reverse=True)
     budget = int(os.environ.get("ETF_SECS") or ("9000" if os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch" else "900"))
     t0, n = time.time(), 0
