@@ -99,7 +99,7 @@ function rec(name, ok, detail = "") { steps.push({ name, ok, detail }); console.
   });
 
   await step("加入自選（搜尋）", async () => {
-    await p.click("nav button[data-t=add]"); await wait(600);
+    await p.evaluate(() => go("add")); await wait(600);   // 底部選單已沒有「新增」，改用搜尋功能
     await p.fill("#sq", "環球晶"); await wait(800);
     const r = await count("#ovBody [data-add], #ovBody [data-code]"); rec("加入自選：搜尋「環球晶」", r > 0, r + " 筆結果");
     await shot("搜尋"); await back();
