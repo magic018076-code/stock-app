@@ -243,13 +243,23 @@ def adj_series(h, ev):
             k -= 1
     if fixed:
         print(f"自動還原資料斷層：{fixed} 處", flush=True)
-    # 沒有成交的日子：早年櫃買中心把價格記成 0，不是真的價格，移除（要在還原之後做，才不會被誤判成資料斷層）
+    # 沒有成交的日子：早年櫃買中心把價格記成 0，不是真的價格。
+    # 照看盤軟體的慣例，價格維持前一天收盤、成交量記 0（不能直接刪掉：會讓季線等指標中斷）
     zero = 0
     for c in list(series):
-        rows = [r for r in series[c] if r[6] and r[6] > 0]
-        zero += len(series[c]) - len(rows)
+        rows, prev = [], None
+        for r in series[c]:
+            if r[6] and r[6] > 0:
+                prev = r[6]
+                if not (r[3] and r[3] > 0): r[3] = r[6]
+                if not (r[4] and r[4] > 0): r[4] = max(r[3], r[6])
+                if not (r[5] and r[5] > 0): r[5] = min(r[3], r[6])
+                rows.append(r)
+            elif prev:
+                rows.append([r[0], r[1], r[2], prev, prev, prev, prev, 0])
+                zero += 1
         series[c] = rows
-    print(f"移除沒有成交（價格為 0）的資料：{zero} 筆", flush=True)
+    print(f"沒有成交（價格為 0）的資料改用前一天收盤：{zero} 筆", flush=True)
     return series
 
 
