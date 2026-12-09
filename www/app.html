@@ -288,7 +288,7 @@ function openUrl(u){try{if(window.Capacitor&&Capacitor.Plugins.Browser){Capacito
 const IND={"01":"水泥","02":"食品","03":"塑膠","04":"紡織纖維","05":"電機機械","06":"電器電纜","08":"玻璃陶瓷","09":"造紙","10":"鋼鐵","11":"橡膠","12":"汽車","14":"建材營造","15":"航運","16":"觀光餐旅","17":"金融保險","18":"貿易百貨","19":"綜合","20":"其他","21":"化學","22":"生技醫療","23":"油電燃氣","24":"半導體","25":"電腦及週邊","26":"光電","27":"通信網路","28":"電子零組件","29":"電子通路","30":"資訊服務","31":"其他電子","32":"文化創意","33":"農業科技","34":"電子商務","35":"綠能環保","36":"數位雲端","37":"運動休閒","38":"居家生活","80":"管理股票","91":"存託憑證"};
 const indName=v=>{v=String(v??"").trim();if(!v)return"";return IND[v.padStart(2,"0")]||v};
 
-const UI_V=54; // 介面版本，要和 ota.json 一致
+const UI_V=56; // 介面版本，要和 ota.json 一致
 /* ===== 狀態 ===== */
 let S=Object.assign({swap:false,auto:true,int:10,fs:"m"},store.get("settings",{}));
 if(S.int===20&&!S.intSet)S.int=10; // 舊預設 20 秒改成 10 秒（使用者自己選過的不動）
@@ -1202,9 +1202,16 @@ function renderMore(){
 
 /* ===== 子頁（彈出） ===== */
 let ovKind=null,ovArg=null;
-function openOv(kind,arg){if(kind==="lowbase"){go("suggest");return}ovKind=kind;ovArg=arg;$("ovBody").innerHTML="";$("ovBody").onclick=null;$("ov").classList.add("on");renderOv()}
-function closeOv(){$("ov").classList.remove("on");ovKind=null;render()}
-$("ovBack").onclick=closeOv;
+// 彈出頁面的「上一頁」：從名單（葛蘭碧、類股、搜尋、提醒…）點進個股，按返回要回到原本的名單和捲動位置
+let ovStack=[];
+function openOv(kind,arg){if(kind==="lowbase"){go("suggest");return}
+  if(ovKind&&!(ovKind===kind&&ovArg===arg)){ovStack.push([ovKind,ovArg,$("ovBody").scrollTop]);if(ovStack.length>10)ovStack.shift()}
+  ovKind=kind;ovArg=arg;$("ovBody").innerHTML="";$("ovBody").onclick=null;$("ov").classList.add("on");renderOv()}
+function closeOv(all){
+  if(!all&&ovStack.length){const [k,a,y]=ovStack.pop();ovKind=k;ovArg=a;$("ovBody").innerHTML="";$("ovBody").onclick=null;
+    if(k==="stock")openStock(a);else renderOv();setTimeout(()=>{$("ovBody").scrollTop=y},30);return}
+  ovStack=[];$("ov").classList.remove("on");ovKind=null;render()}
+$("ovBack").onclick=()=>closeOv();
 function ago(ms){const m=Math.round((Date.now()-ms)/60000);if(m<60)return m+" 分鐘前";if(m<1440)return Math.round(m/60)+" 小時前";return new Date(ms+8*3600e3).toISOString().slice(5,10)}
 const mopsHTML=x=>`<div class="news" data-open="1"><div class="t"><span class="tag">${esc(x.m)}</span>${esc(x.c)} ${esc(x.n)}　${esc(x.sub)}</div><div class="s"><span>${x.d} ${x.tm}</span><span>點開看說明</span></div><div class="body">${esc(x.body)}</div></div>`;
 const newsHTML=n=>`<div class="news" data-url="https://news.cnyes.com/news/id/${n.id}"><div class="t">${esc(n.t)}</div><div class="s"><span>鉅亨網</span><span>${n.at?ago(n.at):""}</span></div></div>`;
@@ -1218,7 +1225,7 @@ function renderOv(){
     const s=searchQ.trim().toLowerCase(),all=new Set([...Object.keys(daily.rows||{}),...Object.keys(info.rows||{})]);
     let res=[];if(s)for(const c of all){if(c.startsWith(s)||nameOf(c).toLowerCase().includes(s))res.push(c);if(res.length>=60)break}
     res.sort((a,b)=>(a===s?-1:0)-(b===s?-1:0)||a.localeCompare(b));
-    if(!$("sq")){B.innerHTML=`<div style="padding:10px 12px;display:flex;gap:8px"><input type="search" id="sq" placeholder="輸入代號或名稱，例如 2330、台積電"></div><div class="sec"><span id="sqTo"></span><span>點名稱看詳細</span></div><div id="sqRes"></div>`;$("sq").oninput=()=>{searchQ=$("sq").value;renderOv()}}
+    if(!$("sq")){B.innerHTML=`<div style="padding:10px 12px;display:flex;gap:8px"><input type="search" id="sq" value="${esc(searchQ)}" placeholder="輸入代號或名稱，例如 2330、台積電"></div><div class="sec"><span id="sqTo"></span><span>點名稱看詳細</span></div><div id="sqRes"></div>`;$("sq").oninput=()=>{searchQ=$("sq").value;renderOv()}}
     $("sqTo").textContent="加入到：「"+g.name+"」";
     $("sqRes").innerHTML=s?(res.map(c=>{const q=quote(c),k=cls(q.ch),inG=g.codes.includes(c);return `<div class="ed" data-code="${c}"><div class="l">${esc(q.n)}<small>${c}・${exOf(c)==="otc"?"上櫃":"上市"}</small></div><span class="${k}" style="font-variant-numeric:tabular-nums">${F(q.px,pxD(q.px))}</span><button data-add="${c}" style="${inG?"":"background:var(--acc);color:#000;border-color:var(--acc)"}">${inG?"已加入":"＋ 加入"}</button></div>`}).join("")||`<div class="empty">找不到「${esc(s)}」</div>`):`<div class="empty">輸入股票代號或名稱</div>`;
     return;
