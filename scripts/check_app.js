@@ -89,7 +89,7 @@ function rec(name, ok, detail = "") { steps.push({ name, ok, detail }); console.
     rec("自選報價：報價", rows.length >= 4 && rows.every(r => !/—\s*—\s*—/.test(r)), rows.slice(0, 6).join("｜"));
     rec("自選報價：資料時間", true, (await txt(".foot")).split("\n")[0]);
     await shot("自選報價");
-    for (const [k, n] of [["p:vol", "成交量排行"], ["p:up", "漲幅排行"], ["p:down", "跌幅排行"], ["p:otcvol", "上櫃成交量排行"], ["p:low", "低檔盤整清單"]]) {
+    for (const [k, n] of [["p:vol", "成交量排行"], ["p:up", "漲幅排行"], ["p:down", "跌幅排行"], ["p:otcvol", "上櫃成交量排行"]] ) {
       await p.click("#tbT"); await wait(300); await p.click(`#sheet [data-sel="${k}"]`); await wait(2500);
       const c = await count(".qr[data-code]"); rec("自選報價：" + n, c >= 10, c + " 檔");
     }

@@ -288,7 +288,7 @@ function openUrl(u){try{if(window.Capacitor&&Capacitor.Plugins.Browser){Capacito
 const IND={"01":"水泥","02":"食品","03":"塑膠","04":"紡織纖維","05":"電機機械","06":"電器電纜","08":"玻璃陶瓷","09":"造紙","10":"鋼鐵","11":"橡膠","12":"汽車","14":"建材營造","15":"航運","16":"觀光餐旅","17":"金融保險","18":"貿易百貨","19":"綜合","20":"其他","21":"化學","22":"生技醫療","23":"油電燃氣","24":"半導體","25":"電腦及週邊","26":"光電","27":"通信網路","28":"電子零組件","29":"電子通路","30":"資訊服務","31":"其他電子","32":"文化創意","33":"農業科技","34":"電子商務","35":"綠能環保","36":"數位雲端","37":"運動休閒","38":"居家生活","80":"管理股票","91":"存託憑證"};
 const indName=v=>{v=String(v??"").trim();if(!v)return"";return IND[v.padStart(2,"0")]||v};
 
-const UI_V=51; // 介面版本，要和 ota.json 一致
+const UI_V=53; // 介面版本，要和 ota.json 一致
 /* ===== 狀態 ===== */
 let S=Object.assign({swap:false,auto:true,int:10,fs:"m"},store.get("settings",{}));
 if(S.int===20&&!S.intSet)S.int=10; // 舊預設 20 秒改成 10 秒（使用者自己選過的不動）
@@ -324,13 +324,26 @@ async function cached0(key,maxAgeH,loader,force){
 }
 async function loadDaily(force){
   daily=await cached("daily",4,async()=>{
-    const [l,o]=await Promise.allSettled([getJSON("https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL"),getJSON("https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes")]);
+    const [l,o]=await Promise.allSettled([getJSON("https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL",40000),getJSON("https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes",40000).catch(()=>tpexDailyAlt())]);
     const out={},ok=x=>/^\d{4}$/.test(x)||/^00\d{2,4}[A-Z]?$/.test(x);let date="";
     if(l.status==="fulfilled")for(const r of l.value){const c=String(r.Code).trim();if(!ok(c))continue;date=r.Date||date;out[c]=[r.Name.trim(),"上市",num(r.ClosingPrice),num(r.Change),num(r.OpeningPrice),num(r.HighestPrice),num(r.LowestPrice),num(r.TradeVolume)/1000,num(r.TradeValue)]}
     if(o.status==="fulfilled")for(const r of o.value){const c=String(r.SecuritiesCompanyCode).trim();if(!ok(c))continue;date=r.Date||date;out[c]=[String(r.CompanyName).trim(),"上櫃",num(r.Close),num(r.Change),num(r.Open),num(r.High),num(r.Low),num(r.TradingShares)/1000,num(r.TransactionAmount)]}
     if(!Object.keys(out).length)throw new Error([l,o].map(x=>x.status==="rejected"?(x.reason&&x.reason.message||"失敗"):"無資料").join("／"));
-    return {date:rocDate(date),rows:out};
+    return {date:rocDate(date),rows:out,partial:l.status!=="fulfilled"||o.status!=="fulfilled"};
   },force);
+  if(daily&&daily.partial)store.del("c_daily");   // 只抓到其中一個市場：不要快取，下次重新整理再試
+}
+// 櫃買中心開放資料抓不到時的備援：網站版每日收盤行情（雲端每天也用這個），轉成和開放資料相同的欄位
+async function tpexDailyAlt(){
+  for(let k=0;k<6;k++){
+    const d=new Date(Date.now()+8*3600e3-k*86400e3),ds=`${d.getUTCFullYear()}/${String(d.getUTCMonth()+1).padStart(2,"0")}/${String(d.getUTCDate()).padStart(2,"0")}`;
+    const j=await getJSON(`https://www.tpex.org.tw/www/zh-tw/afterTrading/dailyQuotes?date=${ds}&id=&response=json`,30000).catch(()=>null);
+    const t=j&&(j.tables||[])[0];if(!t||!(t.data||[]).length)continue;
+    const f=t.fields||[],ix=(n,d)=>{const i=f.findIndex(x=>String(x).includes(n));return i<0?d:i};
+    const ic=ix("收盤",2),ich=ix("漲跌",3),io=ix("開盤",4),ih=ix("最高",5),il=ix("最低",6),iv=ix("成交股數",8),ia=ix("成交金額",9),roc=`${d.getUTCFullYear()-1911}${String(d.getUTCMonth()+1).padStart(2,"0")}${String(d.getUTCDate()).padStart(2,"0")}`;
+    return t.data.map(r=>({SecuritiesCompanyCode:r[0],CompanyName:r[1],Close:r[ic],Change:r[ich],Open:r[io],High:r[ih],Low:r[il],TradingShares:r[iv],TransactionAmount:r[ia],Date:roc}));
+  }
+  throw new Error("櫃買中心沒有資料");
 }
 async function loadInfo(force){
   info=await cached("info",20,async()=>{
@@ -515,7 +528,7 @@ const yoyT=v=>v>999?">999%":v<-99.9?"-100%":Math.round(v)+"%";
 // 標籤只顯示加分最多的 4 個，其他收成「+N」
 function topTags(p){const a=p.slice().sort((x,y)=>(+y[1])-(+x[1])),sh=a.slice(0,4),more=a.length-sh.length;return `<div class="tags">${sh.map(([n,s])=>`<span class="tg">${n} <em>+${s}</em></span>`).join("")}${more>0?`<span class="tg">+${more}</span>`:""}</div>`}
 const pct=(v,sg)=>typeof v==="number"?(sg&&v>0?"+":"")+F(v,1)+"%":"—";
-function btLine(kind,sc){const s=btB(kind,sc);return s?`<div class="btl">📊 10 年歷史同分：${bt.days}日後上漲 <b class="${s.win>=(bt.base.win||50)?"up":""}">${F(s.win,0)}%</b>・平均 ${pct(s.avg,1)}・最高 ${pct(s.mx,1)}</div>`:""}
+function btLine(kind,sc){const s=btB(kind,sc);return s?`<div class="btl">📊 歷史同分：${bt.days}日後上漲 <b class="${s.win>=(bt.base.win||50)?"up":""}">${F(s.win,0)}%</b>・平均 ${pct(s.avg,1)}・最高 ${pct(s.mx,1)}</div>`:""}
 function btBox(kind,title){
   if(!bt||!bt[kind])return "";const B=bt.base,rows=bt[kind].buckets.filter(b=>b[2]&&b[2].n);
   return `<details class="btbox"><summary>📊 ${title}：歷史回測（${esc(bt.from.slice(0,7))}～${esc(bt.asof.slice(0,7))}）</summary>
@@ -523,7 +536,7 @@ function btBox(kind,title){
    ${rows.map(b=>`<tr><td>${b[0]}</td><td>${fmtC(b[2].n,0)}</td><td class="${b[2].win>=B.win?"up":""}">${F(b[2].win,1)}%</td><td>${pct(b[2].avg,1)}</td><td>${pct(b[2].mx,1)}</td></tr>`).join("")}
    <tr class="mute"><td>全市場平均</td><td>${fmtC(B.n,0)}</td><td>${F(B.win,1)}%</td><td>${pct(B.avg,1)}</td><td>${pct(B.mx,1)}</td></tr></table>
    ${kind==="rise"&&bt.rise.feats?`<table><tr><th>單一條件</th><th>有</th><th>沒有</th></tr>${bt.rise.feats.map(f=>`<tr><td>${f[0]}</td><td class="${f[1].win>f[2].win?"up":""}">${F(f[1].win,1)}%</td><td>${F(f[2].win,1)}%</td></tr>`).join("")}</table>`:""}
-   <div class="foot" style="padding:6px 0 0">用除權息還原後的 10 年股價，把同樣規則套回過去每個交易日，統計之後 ${bt.days} 個交易日的結果${kind==="sug"?"（回測不含法人、營收、本益比等加分）":"（回測不含法人加分）"}。過去表現不代表未來。</div></details>`}
+   <div class="foot" style="padding:6px 0 0">用除權息還原後的 20 年股價，把同樣規則套回過去每個交易日，統計之後 ${bt.days} 個交易日的結果${kind==="sug"?"（回測不含法人、營收、本益比等加分）":"（回測不含法人加分）"}。過去表現不代表未來。</div></details>`}
 let lowbase=null;
 let LBF=Object.assign({per:63,amp:20,pos:33,dd:20,vol:100,mkt:"",sort:"sig",cat:""},store.get("lbF",{}));
 // 產業分類：科技股（電子相關）、金融股、其餘為傳產股
@@ -699,10 +712,10 @@ function renderSuggest(){
   if(P.states){
     h+=`<div class="pstat"><div><span>歷史勝率</span><b>${F(T.win,0)}%</b></div><div><span>平均每筆</span><b class="${cls(T.avg)}">${pct(T.avg,1)}</b></div><div><span>最多套牢</span><b class="down">${pct(T.mae,1)}</b></div><div><span>賠時平均</span><b class="down">${pct(T.al,1)}</b></div></div>`;
     h+=`<details class="btbox"><summary>📊 燈號和計畫怎麼來的？準不準？</summary><div style="padding-top:6px;line-height:1.7">
-     <b>燈號</b>：全市場有幾成股票站在季線（60 日均線）之上。10 年資料顯示，<b>低檔股能不能賺，主要看進場時大盤是不是超跌</b>，比選哪一檔更重要：</div>
+     <b>燈號</b>：全市場有幾成股票站在季線（60 日均線）之上。20 年資料顯示，<b>低檔股能不能賺，主要看進場時大盤是不是超跌</b>，比選哪一檔更重要：</div>
      <table><tr><th>燈號</th><th>天數</th><th>勝率</th><th>平均每筆</th><th>最多套牢</th></tr>${P.states.filter(x=>LIGHT[x[0]]).map(x=>`<tr><td style="color:${LIGHT[x[0]][1]}">${LIGHT[x[0]][0].replace(/・.*/,"")}${x[0]==="green2"?"・回升":x[0]==="green"?"・探底":""}</td><td>${x[3].ndays||0}</td><td>${F(x[3].win,0)}%</td><td class="${cls(x[3].avg)}">${pct(x[3].avg,1)}</td><td>${pct(x[3].mae,1)}</td></tr>`).join("")}</table>
      <div class="foot" style="padding:4px 0 0">綠燈＝大盤站上季線 15% 以下；「回升」＝已比近 10 日低點高 2 個百分點以上。反彈初期＝近 10 日曾低於 15%、已回升 3 點以上、仍在 30% 以下。黃燈＝15～25%。「最多套牢」是買進後持有期間平均最深跌到多少。</div>
-     <div style="padding-top:6px;line-height:1.7"><b>選股</b>：用 10 年還原股價、營收、大盤多空訓練的模型，每天收盤後在日均成交 ${F(P.liq*10000,0)} 萬以上的低檔股中排名，${SGV==="s"?"前 3%":SGV==="b"?"3～6%":"6～12%"}列在這一級；處置股、跌停股、極端崩跌股不列入。<br>
+     <div style="padding-top:6px;line-height:1.7"><b>選股</b>：用 20 年還原股價、營收、法人、融資融券、匯率、美股和大盤多空訓練的模型，每天收盤後在日均成交 ${F(P.liq*10000,0)} 萬以上的低檔股中排名，${SGV==="s"?"前 3%":SGV==="b"?"3～6%":"6～12%"}列在這一級；處置股、跌停股、極端崩跌股不列入。<br>
      <b>操作</b>：隔天開盤買進（開盤高於「不追價」就放棄）→ 跌破停損價賣出 → 碰到目標價賣出 → 都沒碰到，第 ${P.hold} 天收盤賣出。<br>
      <b>停損</b>＝參考價 − ${P.ks} 倍 ATR；<b>目標</b>＝${P.kt?"參考價 ＋ "+P.kt+" 倍 ATR":"不設，抱滿 "+P.hold+" 天"}（ATR 是這檔股票平均每天的波動幅度）。這組數字是從 20 種停損／目標組合中，用歷史資料挑出來的。<br>
      <b>實測</b>：把這套做法套回過去每一天（每年只用之前的資料選股），已扣手續費和證交稅 ${F(P.cost,2)}%。</div>
@@ -713,7 +726,7 @@ function renderSuggest(){
        <div class="foot" style="padding:4px 0 0">建議做法各年：${R.years.map(y=>y[0]+" "+(y[1]>0?"+":"")+y[1]+"%").join("、")}。只有 ${F(R.expo,0)}% 的日子手上有股票，其餘時間是空手等待。「最大回檔」是資金從高點最多跌掉多少。</div>`})():""}
      ${VD.bench?`<div style="padding-top:8px"><b>選股有沒有用？</b>${VD.bench.map(x=>x[1].n&&x[2].n?` ${x[0]}的日子：全部低檔股平均 ${pct(x[1].avg,1)}，名單內 ${pct(x[2].avg,1)}（多 ${pct(x[2].avg-x[1].avg,1)}）。`:"").join("")}主要的差別來自進場時機，選股是加分。三個分級（前 3%／6%／12%）的歷史成績差不多。</div>`:""}
      ${VD.episodes?`<div style="padding-top:8px"><b>每一波的成績</b>（${VD.epi_win[1]} 波中 ${VD.epi_win[0]} 波賺錢）：</div><table><tr><th>期間</th><th>天</th><th>勝率</th><th>平均</th><th>套牢</th></tr>${VD.episodes.map(e=>`<tr><td>${e.from.slice(2,7)}${e.days>1?"～"+e.to.slice(5,7):""}</td><td>${e.days}</td><td>${F(e.win,0)}%</td><td class="${cls(e.avg)}">${pct(e.avg,1)}</td><td>${pct(e.mae,1)}</td></tr>`).join("")}</table>`:""}
-     <div class="foot" style="padding:6px 0 0"><b>要注意</b>：可以進場的波段 10 年只有十幾次，樣本不多；同一波裡的股票是一起漲跌的。像 2020 年 3 月那一波，進場後平均先套牢 12% 才反彈，<b>一定要分批、照停損執行、每檔金額照 App 算的買</b>。有些年完全沒有燈號（例如 2023 年），這時就是不買。資金模擬沒有算進滑價和買不到的情況，實際會差一些。過去表現不代表未來。</div></details>`;
+     <div class="foot" style="padding:6px 0 0"><b>要注意</b>：可以進場的波段 20 年只有二十幾次，樣本不多；同一波裡的股票是一起漲跌的。像 2020 年 3 月那一波，進場後平均先套牢 12% 才反彈，<b>一定要分批、照停損執行、每檔金額照 App 算的買</b>。有些年完全沒有燈號（例如 2023 年），這時就是不買。資金模擬沒有算進滑價和買不到的情況，實際會差一些。過去表現不代表未來。</div></details>`;
   }
   h+=`<details class="btbox"><summary>📋 推薦追蹤：${ts.n?`已結束 ${ts.n} 筆，勝率 ${F(ts.win,0)}%，平均 ${pct(ts.avg,1)}`:"開始記錄中"}${ts.open?`・持有中 ${ts.open} 筆`:""}</summary>
    <div class="foot" style="padding:6px 0">從 ${esc(ts.since||aiD.date)} 起，每天的「強烈建議」和「建議買進」都會記下來，之後用實際走勢對答案（照同一套計畫，已扣成本）。</div>
@@ -773,11 +786,11 @@ function renderRise(){
   if(A.n){
     h+=`<div class="pstat"><div><span>歷史勝率</span><b>${F(A.win,0)}%</b></div><div><span>平均每筆</span><b class="${cls(A.avg)}">${pct(A.avg,1)}</b></div><div><span>${VD.bench?"比隨機多賺":"賺時平均"}</span><b class="up">${VD.bench?pct(VD.bench.sig-VD.bench.rand,1):pct(A.aw,1)}</b></div><div><span>賠時平均</span><b class="down">${pct(A.al,1)}</b></div></div>`;
     h+=`<details class="btbox"><summary>📊 為什麼是「創一年新高」？準不準？</summary><div style="padding-top:6px;line-height:1.7">
-     我們用 10 年資料實測了 23 種突破型態（隔天開盤買、扣手續費和稅）。<b>低檔股的突破幾乎都不賺</b>：低檔股站上季線平均每筆 −1.1%、低檔股突破 60 日新高 −1.7%（10 年沒有一年賺）、盤整後帶量突破 −0.4%。<br>
+     我們用 20 年資料實測了 23 種突破型態（隔天開盤買、扣手續費和稅）。<b>低檔股的突破幾乎都不賺</b>：低檔股站上季線平均每筆 −1.1%、低檔股突破 60 日新高 −1.7%（早期 10 年測試沒有一年賺）、盤整後帶量突破 −0.4%。<br>
      <b>有效的是強勢股</b>：股價剛創一年新高（前 20 天沒創過）。<br>
      <b>操作</b>：隔天開盤買（開盤高於「不追價」就放棄）→ 跌破停損價（收盤價 − ${P.ks} 倍 ATR）就賣 → 沒跌破就抱滿 ${P.hold} 個交易日。<br>
-     <b>實測</b>（${fmtC(A.n,0)} 筆，已扣成本 ${F(P.cost,2)}%）：勝率 ${F(A.win,0)}%，平均每筆 ${pct(A.avg,1)}，平均抱 ${F(A.days,0)} 天；10 年中 ${A.yp} 年賺錢。
-     ${VD.bench?`<br><b>大數據驗證</b>：同樣的買賣規則套在「隨機挑的股票」上，平均每筆也有 ${pct(VD.bench.rand,1)}（因為這 10 年大盤是漲的）。所以<b>創新高真正多賺的只有約 ${pct(VD.bench.sig-VD.bench.rand,1)}</b>，10 年中 ${VD.beat_years[0]} 年贏過隨機。重複抽樣 1,000 次，贏過隨機的機率 ${F(VD.p_excess,0)}%。${VD.wf?`停損和持有天數若每年只用之前的資料來挑，平均每筆是 ${pct(VD.wf.avg,1)}。`:""}
+     <b>實測</b>（${fmtC(A.n,0)} 筆，已扣成本 ${F(P.cost,2)}%）：勝率 ${F(A.win,0)}%，平均每筆 ${pct(A.avg,1)}，平均抱 ${F(A.days,0)} 天；${A.yn?A.yn+" 年中 ":""}${A.yp} 年賺錢。
+     ${VD.bench?`<br><b>大數據驗證</b>：同樣的買賣規則套在「隨機挑的股票」上，平均每筆也有 ${pct(VD.bench.rand,1)}（因為這段期間大盤整體是漲的）。所以<b>創新高真正多賺的只有約 ${pct(VD.bench.sig-VD.bench.rand,1)}</b>，${VD.beat_years[1]} 年中 ${VD.beat_years[0]} 年贏過隨機。重複抽樣 1,000 次，贏過隨機的機率 ${F(VD.p_excess,0)}%。${VD.wf?`停損和持有天數若每年只用之前的資料來挑，平均每筆是 ${pct(VD.wf.avg,1)}。`:""}
      ${VD.near_p?`<br><b>觀察名單</b>：離新高 3% 內的股票，5 天內突破的機率 ${F(VD.near_p[5],0)}%、20 天內 ${F(VD.near_p[20],0)}%。`:""}`:""}</div>
      ${P.years?`<table><tr><th>年份</th><th>筆數</th><th>勝率</th><th>平均每筆</th></tr>${P.years.map(y=>`<tr><td>${y[0]}</td><td>${fmtC(y[1].n,0)}</td><td>${F(y[1].win,0)}%</td><td class="${cls(y[1].avg)}">${pct(y[1].avg,1)}</td></tr>`).join("")}</table>`:""}
      ${P.states?`<table><tr><th>進場時大盤（站上季線比例）</th><th>勝率</th><th>平均每筆</th></tr>${P.states.filter(x=>x[2].n>=50).map(x=>`<tr><td>${x[0]}～${Math.min(x[1],100)}%</td><td>${F(x[2].win,0)}%</td><td class="${cls(x[2].avg)}">${pct(x[2].avg,1)}</td></tr>`).join("")}</table>`:""}
@@ -812,7 +825,7 @@ function renderAI(){
   if(!aiD){$("main").innerHTML=h+`<div class="empty">資料讀取中…<br><br><small>（雲端每天收盤後計算）</small></div>`;return}
   const L=aiD.items.filter(x=>!AIC||catOf(x)===AIC),t5=aiD.top5||{},b=aiD.base||{};
   h+=`<details class="btbox"><summary>📊 這個分數怎麼來的？準不準？</summary><div style="padding-top:6px;line-height:1.7">
-   用除權息還原後的 10 年股價，讓資料自己找出「哪些條件之後 20 個交易日比較會漲」：2017～2022 年用來學習，<b>2023 年以後的資料模型沒看過</b>，專門用來檢驗。<br>
+   用除權息還原後的 20 年股價，讓資料自己找出「哪些條件之後 20 個交易日比較會漲」：2017～2022 年用來學習，<b>2023 年以後的資料模型沒看過</b>，專門用來檢驗。<br>
    檢驗結果：低檔區股票全部 20 日後上漲機率 ${F(b.win,1)}%、平均 ${pct(b.avg,1)}；<b>分數前 5%：上漲機率 ${F(t5.win,1)}%、平均 ${pct(t5.avg,1)}</b>、${F(t5.up10,0)}% 的機會漲超過 10%。<br>
    資料找到的有效型態主要是<b>「跌深反彈」</b>：遠低於季線、季線下彎、近 60 日大跌、距一年高點很遠、近期波動大。這類股票<b>波動也大</b>，請一定要設停損。</div>
    <table><tr><th>分數</th><th>次數</th><th>20日後上漲</th><th>平均報酬</th><th>漲10%以上</th></tr>${(aiD.dec||[]).filter(d=>d[1].n).map(d=>`<tr><td>${d[0]}～${d[0]+9}</td><td>${fmtC(d[1].n,0)}</td><td class="${d[1].win>=b.win?"up":""}">${F(d[1].win,1)}%</td><td>${pct(d[1].avg,1)}</td><td>${F(d[1].up10,0)}%</td></tr>`).join("")}</table>
