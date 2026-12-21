@@ -37,7 +37,20 @@ def fetch(a, b):
             out.setdefault(p[0].replace("/", "-"), [0, 0, 0])[k] = int(float(p[13]))   # 多空未平倉口數淨額
         except ValueError:
             pass
-    return out
+    return {d: v for d, v in out.items() if any(v)}     # 全部是 0＝未平倉還沒公布，不要存
+
+
+def fetch_until(a, b):
+    """查詢區間包含還沒公布的日子時，期交所會整批回傳錯誤頁，所以結束日往前退，直到抓到資料"""
+    for k in range(6):
+        e = b - dt.timedelta(days=k)
+        if e < a:
+            break
+        got = fetch(a, e)
+        if got:
+            return got
+        time.sleep(3)
+    return {}
 
 
 def run():
@@ -47,12 +60,13 @@ def run():
             db = json.load(open(FUT, encoding="utf-8"))
         except Exception:
             db = {}
+    db = {d: v for d, v in db.items() if any(v)}
     today = dt.datetime.now(TW).date()
     start = today - dt.timedelta(days=40) if len(db) > 200 else today - dt.timedelta(days=730)
     a = start
     while a <= today:                         # 一次最多抓一年
         b = min(today, a + dt.timedelta(days=364))
-        db.update(fetch(a, b))
+        db.update(fetch_until(a, b))
         a = b + dt.timedelta(days=1)
         time.sleep(3)
     os.makedirs("cache", exist_ok=True)
