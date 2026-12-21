@@ -1,0 +1,16 @@
+name: probe-today
+on: workflow_dispatch
+jobs:
+  p:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          python3 - <<'PY'
+          import urllib.request,urllib.parse,time
+          for a,b in (("2026/12/08","2026/12/21"),("2026/12/17","2026/12/21"),("2026/11/12","2026/12/22")):
+              d=urllib.parse.urlencode({"queryStartDate":a,"queryEndDate":b,"commodityId":"TXF"}).encode()
+              r=urllib.request.urlopen(urllib.request.Request("https://www.taifex.com.tw/cht/3/futContractsDateDown",data=d,headers={"User-Agent":"Mozilla/5.0 Chrome/130"}),timeout=60).read().decode("big5","replace")
+              L=r.splitlines(); print("Q",a,b,len(L))
+              for x in (L[:1]+[l for l in L if "外資" in l][-9:]): print("Q  ",x[:230])
+              time.sleep(3)
+          PY
