@@ -10,7 +10,7 @@ import json, os, time, datetime as dt
 
 TW = dt.timezone(dt.timedelta(hours=8))
 H = 20  # 看之後幾個交易日
-VER = 27  # 回測程式版本；改版時自動重跑
+VER = 28  # 回測程式版本；改版時自動重跑
 
 
 def frames(series, dates):
@@ -171,6 +171,8 @@ def stats(ret, mx):
 def run(series, dates):
     import numpy as np, pandas as pd
     t0 = time.time()
+    global CORE
+    CORE = core_series(series, dates)
     C, Hh, L, V, O = frames(series, dates)
     fwd = C.shift(-H) / C - 1                        # 20 日後報酬
     fmx = Hh[::-1].rolling(H, min_periods=H).max()[::-1].shift(-1) / C - 1  # 之後 20 日內最高漲幅
@@ -616,6 +618,8 @@ def fit_model(F, fwd, fmx, U, dates, split="2023-01-01", end=None, quiet=False):
     return res
 
 
+CORE = None        # 0050 還原收盤價（對齊交易日），run() 設定；給「閒錢放 0050」的資金模擬用
+ETF_COST = 0.00385 # 0050 買賣一輪：手續費 0.1425%×2 ＋ ETF 證交稅 0.1%
 PREV_PLAN = None   # 上一次使用的停損／目標倍數（maybe_run 設定）
 COST = 0.00585   # 買賣手續費 0.1425%×2 ＋ 證交稅 0.3%
 LIQ = 0.2        # 日均成交金額至少 0.2 億（2,000 萬）才推薦
@@ -1161,16 +1165,45 @@ def plan_backtest(O, Hh, L, C, V, si, sj, ss, dates, breadth):
     return out
 
 
-def portfolio_sim(trades, Cv, dates, M=10):
+def core_series(series, dates):
+    """0050 還原收盤價，對齊交易日（沒有的日子用前一天）"""
+    import numpy as np
+    m = {r[0]: r[6] for r in series.get("0050") or []}
+    out, last = [], np.nan
+    for d in dates:
+        last = m.get(d) or last
+        out.append(last)
+    return np.array(out, float)
+
+
+def curve_stats(eq, dates, d0):
+    """資金曲線 → 倍數、年化、最大回檔、各年報酬"""
+    import numpy as np
+    eq = np.asarray(eq, float)
+    yrs = (dt.date.fromisoformat(dates[-1]) - dt.date.fromisoformat(dates[d0])).days / 365.25
+    peak, ys, prev, dd = np.maximum.accumulate(eq), [], 1.0, dates[d0:]
+    for y in sorted({d[:4] for d in dd}):
+        k = max(i for i, d in enumerate(dd) if d[:4] == y)
+        ys.append([int(y), round(float((eq[k] / prev - 1) * 100), 1)])
+        prev = eq[k]
+    return {"final": round(float(eq[-1]), 2), "cagr": round(float((eq[-1] ** (1 / yrs) - 1) * 100), 1),
+            "mdd": round(float((eq / peak - 1).min() * 100), 1), "years": ys, "from": dates[d0]}
+
+
+def portfolio_sim(trades, Cv, dates, M=10, idle=None, frac=1.0):
     """用一筆資金照計畫操作：最多同時 M 檔、每檔投入當時資金的 1/M、每天依排名先買。回傳資金曲線統計。
-    trades: [(進場日索引, 出場日索引, 淨報酬, 股票欄, 排名, 進場價)]"""
+    trades: [(進場日索引, 出場日索引, 淨報酬, 股票欄, 排名, 進場價)]
+    idle：閒置資金放的標的收盤價（例如 0050），換進換出各扣一半 ETF_COST；frac：推薦股最多佔總資金多少"""
     import numpy as np
     by_day = {}
     for t in trades:
         by_day.setdefault(t[0], []).append(t)
     d0 = min(by_day) if by_day else 0
     cash, pos, eq, taken, expo = 1.0, [], [], 0, 0
+    sw = ETF_COST / 2 if idle is not None else 0.0
     for t in range(d0, len(dates)):
+        if idle is not None and t > d0 and idle[t - 1] == idle[t - 1] and idle[t] == idle[t]:
+            cash *= idle[t] / idle[t - 1]
         val = 0.0
         for p_ in pos:
             c = Cv[t, p_["j"]]
@@ -1182,14 +1215,14 @@ def portfolio_sim(trades, Cv, dates, M=10):
         for tr_ in sorted(by_day.get(t, []), key=lambda x: x[4]):
             if len(pos) >= M:
                 break
-            alloc = equity / M
+            alloc = equity * frac / M
             if tr_[3] in held or cash < alloc * 0.999:
                 continue
-            cash -= alloc
+            cash -= alloc * (1 + sw)
             pos.append({"j": tr_[3], "alloc": alloc, "epx": tr_[5], "exit": tr_[1], "ret": tr_[2], "v": alloc})
             held.add(tr_[3]); taken += 1
         for p_ in [x for x in pos if x["exit"] <= t]:
-            cash += p_["alloc"] * (1 + p_["ret"])
+            cash += p_["alloc"] * (1 + p_["ret"]) * (1 - sw)
             pos.remove(p_)
         val = sum(p_["v"] for p_ in pos)
         eq.append(cash + val)
@@ -1197,16 +1230,7 @@ def portfolio_sim(trades, Cv, dates, M=10):
     eq = np.array(eq)
     if not len(eq):
         return {"n": 0}
-    peak = np.maximum.accumulate(eq)
-    yrs = (dt.date.fromisoformat(dates[-1]) - dt.date.fromisoformat(dates[d0])).days / 365.25
-    ys, prev = [], 1.0
-    dd = dates[d0:]
-    for y in sorted({d[:4] for d in dd}):
-        last = max(i for i, d in enumerate(dd) if d[:4] == y)
-        ys.append([int(y), round(float((eq[last] / prev - 1) * 100), 1)])
-        prev = eq[last]
-    return {"n": taken, "final": round(float(eq[-1]), 2), "cagr": round(float((eq[-1] ** (1 / yrs) - 1) * 100), 1) if yrs > 0 else None,
-            "mdd": round(float(((eq / peak) - 1).min() * 100), 1), "expo": round(expo / len(eq) * 100, 1), "years": ys, "from": dates[d0]}
+    return {"n": taken, "expo": round(expo / len(eq) * 100, 1), **curve_stats(eq, dates, d0)}
 
 
 def plan_validate(sim, summ, X):
@@ -1322,6 +1346,19 @@ def plan_validate(sim, summ, X):
             out["port"][f"{name}/{M}"] = r
             if r.get("n"):
                 print(f"  強化4 資金模擬｜{name}・最多 {M} 檔：{r['n']} 筆｜10 年變 {r['final']} 倍 年化 {r['cagr']}% 最大回檔 {r['mdd']}% 持股天數 {r['expo']}%｜各年 {r['years']}", flush=True)
+    # 5. 資金配置：沒訊號時閒錢放 0050，有訊號換成推薦股；和 0050 買進持有比較
+    try:
+        if CORE is not None and np.isfinite(CORE).any():
+            T = trades(isin(["green2", "green", "rebound"]))
+            for key, fr in (("core/10", 1.0), ("corehalf/10", 0.5)):
+                out["port"][key] = portfolio_sim(T, Cv, dates, 10, CORE, fr)
+            d0 = min(t[0] for t in T)
+            out["port"]["0050"] = curve_stats(CORE[d0:] / CORE[d0], dates, d0)
+            for key in ("rec/10", "core/10", "corehalf/10", "0050"):
+                r = out["port"][key]
+                print(f"  強化5 資金配置｜{key}：{r['final']} 倍 年化 {r['cagr']}% 最大回檔 {r['mdd']}%｜各年 {r['years']}", flush=True)
+    except Exception as e:
+        print("資金配置模擬失敗", e, flush=True)
     return out
 
 
@@ -1596,6 +1633,7 @@ def update_track(series, last, recs, path="cache/recs.json"):
     os.makedirs("cache", exist_ok=True)
     json.dump(db, open(path, "w", encoding="utf-8"), ensure_ascii=False, separators=(",", ":"))
     out = []
+    etf = {r[0]: r for r in series.get("0050") or []}
     for d in sorted(db):
         for r in db[d]:
             rows = series.get(r["c"]) or []
@@ -1621,13 +1659,33 @@ def update_track(series, last, recs, path="cache/recs.json"):
                 if st is None:
                     st, ex = ("到期", after[-1][6]) if len(after) >= HOLD else ("持有中", after[-1][6])
                 e.update(st=st, ret=round((ex / entry - 1 - (COST if st != "持有中" else 0)) * 100, 2), days=n_ + 1, e=round(entry / k, 2))
+                e["full"] = len(after) >= HOLD                     # 推薦滿 20 個交易日：不論輸贏都已有最後結果
+                b0, b1 = etf.get(after[0][0]), etf.get(after[n_][0])
+                if b0 and b1 and b0[3]:
+                    e["b"] = round((b1[6] / b0[3] - 1) * 100, 2)   # 同一段時間買 0050 的報酬
             out.append(e)
     done = [e for e in out if e["st"] in ("停損", "達標", "到期")]
     opn = [e for e in out if e["st"] == "持有中"]
     summ = {"n": len(done), "win": round(sum(1 for e in done if e["ret"] > 0) / len(done) * 100, 1) if done else None,
             "avg": round(sum(e["ret"] for e in done) / len(done), 2) if done else None,
             "open": len(opn), "open_avg": round(sum(e["ret"] for e in opn) / len(opn), 2) if opn else None, "since": min(db) if db else None}
-    return {"sum": summ, "list": out[-120:][::-1]}
+    # 只看「已出場」會偏低：停損幾天內就出場，賺錢的要抱滿 20 天才算出場。所以另外算全部（含持有中），和已滿 20 天的批次
+    def grp(v):
+        bs = [e["b"] for e in v if "b" in e]
+        return {"n": len(v), "win": round(sum(1 for e in v if e["ret"] > 0) / len(v) * 100, 1), "avg": round(sum(e["ret"] for e in v) / len(v), 2),
+                "b": round(sum(bs) / len(bs), 2) if bs else None} if v else {"n": 0}
+    ent = done + opn
+    summ["all"], summ["full"] = grp(ent), grp([e for e in ent if e.get("full")])
+    by = {}
+    for e in ent:
+        by.setdefault(e["d"], []).append(e)
+    days = [[d, *(grp(by[d])[k] for k in ("n", "win", "avg", "b")), bool(by[d][0].get("full"))] for d in sorted(by)]
+    print(f"推薦追蹤：全部 {summ['all']}｜滿 20 天 {summ['full']}", flush=True)
+    for x in days:
+        print("  追蹤", *x, flush=True)
+    for e in out:
+        e.pop("full", None); e.pop("b", None)
+    return {"sum": summ, "days": days[-40:][::-1], "list": out[-120:][::-1]}
 
 
 def brk_today(series, dates, fund=None, ind=None, warn=None):
