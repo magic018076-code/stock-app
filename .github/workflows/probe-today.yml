@@ -1,0 +1,39 @@
+name: probe-today
+on: workflow_dispatch
+jobs:
+  p:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          python3 - <<'PY'
+          import urllib.request,json,time,random
+          UA={"User-Agent":"Mozilla/5.0 Chrome/130"}
+          def g(u):
+              for i in range(3):
+                  try: return json.loads(urllib.request.urlopen(urllib.request.Request(u,headers=UA),timeout=40).read())
+                  except Exception as e: err=e; time.sleep(4)
+              print("ERR",u[-60:],err)
+          random.seed(7)
+          codes=["2330","2317","1301","2603","2412","0050","2382","1216","2002","2891"]
+          months=["20090301","20121001","20160601","20200301","20240801","20261201"]
+          tot=bad=0
+          for c in codes:
+              for m in random.sample(months,3)+["20261201"]:
+                  j=g(f"https://www.twse.com.tw/rwd/zh/afterTrading/STOCK_DAY?date={m}&stockNo={c}&response=json"); time.sleep(3)
+                  if not j or j.get("stat")!="OK": print("SKIP",c,m); continue
+                  off={}
+                  for r in j["data"]:
+                      y,mo,d=r[0].split("/"); 
+                      try: off[int(y)*10000+19110000+int(mo)*100+int(d)]=[float(r[k].replace(",","")) for k in (3,4,5,6)]+[round(int(r[1].replace(",",""))/1000)]
+                      except ValueError: pass
+                  k=g(f"https://raw.githubusercontent.com/magic018076-code/stock-app/data/kd/{c}/{m[:4]}.json")
+                  my={r[0]:r[1:] for r in k if str(r[0])[:6]==m[:6]}
+                  miss=[d for d in off if d not in my]; ex=[d for d in my if d not in off]
+                  f=[my[d][3]/off[d][3] for d in sorted(off) if d in my]
+                  # 同一天 開高低收 用同一個還原係數、量一致
+                  b=[d for d in off if d in my and (any(abs(my[d][i]/off[d][i]/(my[d][3]/off[d][3])-1)>.004 for i in range(3)) or abs(my[d][4]-off[d][4])>max(2,off[d][4]*.002))]
+                  steps=sum(1 for x,y in zip(f,f[1:]) if abs(y/x-1)>.004)
+                  tot+=len(off); bad+=len(b)+len(miss)+len(ex)
+                  print("Q",c,m,"天",len(off),"缺",miss,"多",ex,"不符",b[:4],"係數",round(f[0],4),"→",round(f[-1],4),"變動次數",steps)
+          print("Q 合計",tot,"天 不符",bad)
+          PY
