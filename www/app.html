@@ -288,7 +288,7 @@ function openUrl(u){try{if(window.Capacitor&&Capacitor.Plugins.Browser){Capacito
 const IND={"01":"水泥","02":"食品","03":"塑膠","04":"紡織纖維","05":"電機機械","06":"電器電纜","08":"玻璃陶瓷","09":"造紙","10":"鋼鐵","11":"橡膠","12":"汽車","14":"建材營造","15":"航運","16":"觀光餐旅","17":"金融保險","18":"貿易百貨","19":"綜合","20":"其他","21":"化學","22":"生技醫療","23":"油電燃氣","24":"半導體","25":"電腦及週邊","26":"光電","27":"通信網路","28":"電子零組件","29":"電子通路","30":"資訊服務","31":"其他電子","32":"文化創意","33":"農業科技","34":"電子商務","35":"綠能環保","36":"數位雲端","37":"運動休閒","38":"居家生活","80":"管理股票","91":"存託憑證"};
 const indName=v=>{v=String(v??"").trim();if(!v)return"";return IND[v.padStart(2,"0")]||v};
 
-const UI_V=61; // 介面版本，要和 ota.json 一致
+const UI_V=62; // 介面版本，要和 ota.json 一致
 /* ===== 狀態 ===== */
 let S=Object.assign({swap:false,auto:true,int:10,fs:"m"},store.get("settings",{}));
 if(S.int===20&&!S.intSet)S.int=10; // 舊預設 20 秒改成 10 秒（使用者自己選過的不動）
@@ -326,7 +326,12 @@ async function cached0(key,maxAgeH,loader,force){
 const okCode=x=>/^\d{4}$/.test(x)||/^00\d{2,4}[A-Z]?$/.test(x);
 const mktRows=(rows,m)=>{const o={};for(const c in rows||{})if(rows[c][1]===m)o[c]=rows[c];return o};
 const cloudDaily=()=>getJSON(LB_URL.replace("lowbase.json","daily.json")+"?t="+Math.floor(Date.now()/600000),12000).then(j=>{if(!j.rows)throw new Error("bad");return j});
-async function loadDaily(force){
+let dailyRun=null;
+// 同時呼叫多次只抓一次
+function loadDaily(force){return dailyRun||(dailyRun=loadDaily0(force).finally(()=>{dailyRun=null}))}
+// 只要手上有任何一份收盤資料就往下走（三大法人只需要日期），最多等 5 秒，不等兩個市場到齊
+async function dailyAny(){for(let i=0;i<25&&!(daily&&daily.rows&&Object.keys(daily.rows).length);i++)await sleep(200)}
+async function loadDaily0(force){
   const base=cloudDaily().catch(()=>null),had=daily&&daily.rows?daily:{rows:{}};
   let done=false;
   base.then(j=>{if(j&&!done&&(!daily||!daily.rows||!Object.keys(daily.rows).length)){daily={...j,partial:true};rerender()}});
@@ -527,7 +532,7 @@ async function loadFlows(force){
     // 今天的還沒公布（開盤前、盤中）或假日時，往前找最近有資料的一天
     let a,b,c,d,ds=[lastDay()];for(let k=1;k<=9&&ds.length<6;k++){const x=new Date(ds[0]+"T00:00:00Z");x.setUTCDate(x.getUTCDate()-k);if(x.getUTCDay()%6)ds.push(x.toISOString().slice(0,10))}
     for(d of ds){
-      [a,b,c]=await Promise.allSettled([getJSON(`https://www.twse.com.tw/rwd/zh/fund/BFI82U?type=day&dayDate=${ymdPlain(d)}&response=json`),getJSON(`https://www.tpex.org.tw/www/zh-tw/insti/summary?date=${ymdSlash(d)}&response=json`),getJSON(`https://www.twse.com.tw/rwd/zh/marginTrading/MI_MARGN?date=${ymdPlain(d)}&selectType=MS&response=json`)]);
+      [a,b,c]=await Promise.allSettled([getJSON(`https://www.twse.com.tw/rwd/zh/fund/BFI82U?type=day&dayDate=${ymdPlain(d)}&response=json`),withTO(getJSON(`https://www.tpex.org.tw/www/zh-tw/insti/summary?date=${ymdSlash(d)}&response=json`),6000),withTO(getJSON(`https://www.twse.com.tw/rwd/zh/marginTrading/MI_MARGN?date=${ymdPlain(d)}&selectType=MS&response=json`),6000)]);   // 櫃買、融資最多等 6 秒，不拖住上市法人
       if(a.status!=="fulfilled"||(a.value.data||[]).length)break;
     }
     const out={day:d};
@@ -537,8 +542,10 @@ async function loadFlows(force){
     const mt=c.status==="fulfilled"&&c.value.tables&&c.value.tables[0]&&c.value.tables[0].data;
     if(mt){const f=mt.find(x=>String(x[0]).includes("融資金額")),s2=mt.find(x=>String(x[0]).includes("融券"));if(f)out.mf=[num(f[5]),num(f[5])-num(f[4])];if(s2)out.ms=[num(s2[5]),num(s2[5])-num(s2[4])]}
     if(!out.l&&!out.o)throw new Error("no data");
+    out.partial=!out.l||!out.o||!out.mf;
     return out;
   },force).catch(()=>flows);
+  if(flows&&flows.partial)store.del("c_flows");   // 有缺就不要快取 3 小時
 }
 
 /* ===== 低檔盤整（GitHub 每天收盤後算好，App 下載結果） ===== */
@@ -1614,7 +1621,7 @@ async function boot(force){
     loadGran(force).then(()=>{if(ovKind==="gran"||ovKind==="stock")renderOv()}),
     loadAI(force).then(()=>{if(tab==="ai"||tab==="suggest")refreshRT();rerender()}),
     loadLowbase(force).then(()=>{if(tab==="pick"||tab==="home"||tab==="suggest"||tab==="rise")refreshRT();if(ovKind==="lowbase")renderOv();else rerender()}),
-    loadDaily(false).then(()=>Promise.all([loadFlows(force),loadInsti(force)])).then(rerender)
+    dailyAny().then(()=>Promise.all([loadFlows(force),loadInsti(force)])).then(rerender)
   ]);
   rerender();
 }
