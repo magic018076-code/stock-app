@@ -31,7 +31,6 @@ f5, d60, dd, mu, rv = (g(k) for k in ("f5p", "d60", "dd", "mu", "rvy")); rk = ra
 FL = {"外資5日大買": f5 > 8, "離季線近": d60 > -12, "跌不夠深": dd > -35, "融資使用率<5": mu < 5}
 BO = rv >= 20
 E = C.shape[0]; ent = O[K, 0]; D = days[m]; RR = ret[m]
-b0 = bt.CORE; print("Q CORE", type(b0).__name__)
 def port(keep, key=None, t0=None, t1=None, idle=True, M=10):
     k = keep & (yr >= (t0 or 0)) & (yr < (t1 or 9999)); key = rk if key is None else key
     tr = [(int(I[q] + 1), int(I[q] + D[q]), float(RR[q]), int(J[q]), float(key[q]), float(ent[q])) for q in np.flatnonzero(k)]
@@ -43,22 +42,23 @@ def line(nm, keep, key=None):
     p = [port(keep, key), port(keep, key, 0, 2018, False), port(keep, key, 2018, None, False), port(keep, key, idle=False), port(keep, key, idle=False, M=5)]
     print("Q %-22s %s｜配0050 %s｜單獨前 %s｜單獨後 %s｜單獨 %s｜5檔 %s" % (nm, " / ".join(o), *["%s%%/%s" % (x.get("cagr"), x.get("mdd")) for x in p]), flush=True)
     return p
-print("Q keys", port(np.ones(len(R), bool)))
-al = np.ones(len(R), bool); line("現在", al)
-for k_, v in FL.items(): line("剔除" + k_, ~v)
-A3 = FL["外資5日大買"] | FL["離季線近"] | FL["跌不夠深"]; A4 = A3 | FL["融資使用率<5"]
-line("剔除三項", ~A3); line("剔除四項", ~A4); line("營收優先", al, rk - 12 * BO); line("剔三項+營收優先", ~A3, rk - 12 * BO)
-n3 = sum(v.astype(int) for v in FL.values()); line("扣分制(每項+6名次)", al, rk + 6 * n3); line("扣分制+營收", al, rk + 6 * n3 - 6 * BO)
-line("排名前3%", rk < 3); line("排名前3%剔三項", (rk < 3) & ~A3)
-# 逐年
-for y in np.unique(yr):
-    k = yr == y; print("Q 年 %d 現在 %+.2f(%d) 剔三項 %+.2f(%d) 被剔 %+.2f" % (y, R[k].mean(), k.sum(), R[k & ~A3].mean() if (k & ~A3).any() else 0, (k & ~A3).sum(), R[k & A3].mean() if (k & A3).any() else 0))
-# 對照：每天隨機剔除同樣檔數
-rng = np.random.default_rng(1); cnt = np.bincount(inv, A3).astype(int); order = np.argsort(inv, kind="stable"); st_ = np.r_[0, np.cumsum(np.bincount(inv))]
-res, av = [], []
-for _ in range(60):
+al = np.ones(len(R), bool); A2 = FL["外資5日大買"] | FL["離季線近"]
+line("現在", al); line("剔兩項", ~A2)
+for z in (4, 6, 10, 12): line(f"外資門檻{z}", ~((f5 > z) | FL["離季線近"]))
+for z in (-9, -15, -18): line(f"季線門檻{z}", ~(FL["外資5日大買"] | (d60 > z)))
+c_ = code[I]
+for st_n in ("green2", "green", "rebound"):
+    q = c_ == st_n; print("Q 燈號", st_n, "現在 %d筆 %+.2f 勝%.1f｜剔兩項 %d筆 %+.2f 勝%.1f" % (q.sum(), R[q].mean(), (R[q] > 0).mean() * 100, (q & ~A2).sum(), R[q & ~A2].mean(), (R[q & ~A2] > 0).mean() * 100))
+print("Q 逐年差", [(int(y), round(R[(yr == y) & ~A2].mean() - R[yr == y].mean(), 2)) for y in np.unique(yr)])
+rng = np.random.default_rng(2); cnt = np.bincount(inv, A2).astype(int); order = np.argsort(inv, kind="stable"); s0 = np.r_[0, np.cumsum(np.bincount(inv))]
+def rnd():
     keep = al.copy()
-    for q in range(len(um)): keep[rng.choice(order[st_[q]:st_[q + 1]], cnt[q], replace=False)] = False
-    x = port(keep, idle=False); res.append(x["cagr"]); av.append(R[keep].mean())
-t = port(~A3, idle=False)["cagr"]; a_ = R[~A3].mean()
-print("Q 對照 60 次隨機剔除：單獨年化 中位 %.1f 95百分位 %.1f，剔三項 %.1f 贏過 %d；平均每筆 中位 %.2f 最高 %.2f，剔三項 %.2f" % (np.median(res), np.percentile(res, 95), t, sum(t > x for x in res), np.median(av), max(av), a_))
+    for q in range(len(um)):
+        if cnt[q]: keep[rng.choice(order[s0[q]:s0[q + 1]], cnt[q], replace=False)] = False
+    return keep
+av, res = [], []
+for n in range(1000):
+    kk = rnd(); av.append(R[kk].mean())
+    if n < 120: res.append(port(kk, idle=False)["cagr"])
+t = port(~A2, idle=False)["cagr"]; a_ = R[~A2].mean()
+print("Q 對照：每筆平均 %.2f，1000 次隨機 中位 %.2f 最高 %.2f 贏 %d；年化 %.1f，120 次隨機 中位 %.1f 95百分位 %.1f 贏 %d" % (a_, np.median(av), max(av), sum(a_ > np.array(av)), t, np.median(res), np.percentile(res, 95), sum(t > np.array(res))))
