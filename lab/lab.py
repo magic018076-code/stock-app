@@ -26,27 +26,39 @@ m = go[si[ix]] & inl[ix] & ~np.isnan(ret); K = ix[m]; R = (ret[m] - bt.SLIP) * 1
 g = lambda k: F[k].values[I, J]
 um, inv = np.unique(I, return_inverse=True); dm = np.bincount(inv, R) / np.bincount(inv); Xs = R - dm[inv]     # 扣掉同一天名單平均
 print("Q 樣本", len(R), "日", len(um), "平均 %.2f 勝率 %.1f" % (R.mean(), (R > 0).mean() * 100))
-def tst(nm, c):
-    c = np.asarray(c, bool); o = []
-    for w in (np.ones(len(R), bool), yr < 2018, yr >= 2018):
-        k = c & w
-        if k.sum() < 100: o.append("  --  "); continue
-        # 以「波段（每 20 個訊號日一組）」聚類
-        dsum = np.bincount(inv[k], Xs[k], len(um)); dn = np.bincount(inv[k], minlength=len(um)); u = np.flatnonzero(dn); grp = um[u] // 20
-        gs = np.unique(grp); v = np.array([dsum[u[grp == q]].sum() for q in gs]); mu = Xs[k].mean()
-        nn = np.array([dn[u[grp == q]].sum() for q in gs]); se = np.sqrt(((v - mu * nn) ** 2).sum()) / nn.sum()
-        o.append("%+.2f(t%+.1f)" % (mu, mu / se if se else 0))
-    print("Q %-26s n%6d 絕對%+5.2f 勝%4.1f｜相對同日 全%s 前%s 後%s" % (nm, c.sum(), R[c].mean(), (R[c] > 0).mean() * 100, *o), flush=True)
-rk = rank[K]
-for a_, b_ in ((0, 1), (0, 3), (3, 6), (6, 12)): tst(f"排名 {a_}-{b_}%", (rk >= a_) & (rk < b_))
-amt = g("amt")
-for a_, b_ in ((.2, .5), (.5, 1), (1, 3), (3, 10), (10, 1e9)): tst(f"成交額 {a_}-{b_}億", (amt >= a_) & (amt < b_))
-rv = g("rvy")
-for a_, b_ in ((-101, -20), (-20, 0), (0, 20), (20, 50), (50, 999)): tst(f"營收年增 {a_}~{b_}", (rv >= a_) & (rv < b_))
-for k_, bs in (("f20p", (-99, -5, 0, 5, 99)), ("t20p", (-99, -.5, .001, 3, 99)), ("f5p", (-99, -8, 0, 8, 99)), ("mb20", (-101, -20, -10, 0, 10, 999)), ("mu", (-1, 5, 15, 30, 101)), ("d60", (-99, -30, -20, -12, -5, 5)), ("vol20", (0, 2, 3, 4, 5, 99)), ("ch", (-10, -3, 0, 3, 7, 11)), ("r5", (-99, -10, -3, 3, 10, 99)), ("vr", (0, .6, 1, 1.6, 99)), ("pos", (-1, 5, 15, 30, 61)), ("dd", (-99, -55, -45, -35, -25, 0))):
-    x = g(k_)
-    for a_, b_ in zip(bs, bs[1:]): tst(f"{k_} {a_}~{b_}", (x >= a_) & (x < b_))
-px = C[I, J]
-S = set(zip(I[...].tolist(), J.tolist())); rep = np.array([(i - 1, j) in S and (i - 2, j) in S for i, j in zip(I, J)]); tst("連續 3 天在榜", rep); tst("新進榜", np.array([(i - 1, j) not in S for i, j in zip(I, J)]))
-np.savez_compressed("lab_out.npz", si=si, sj=sj, rank=rank, inl=inl, breadth=X["breadth"], C=C.astype("f4"), cols=np.array(cols), dates=np.array(dates), o0=X["Ow"][:, 0], px=X["px"],
-    core=np.array(bt.CORE), **{f"{n}_{int(p[0]*10)}": v for p, t in cap["sim"].items() for n, v in zip(("ret", "kind", "days", "ix"), t)}, **{"f_" + k: F[k].values[si, sj].astype("f4") for k in F})
+
+f5, d60, dd, mu, rv = (g(k) for k in ("f5p", "d60", "dd", "mu", "rvy")); rk = rank[K]
+FL = {"外資5日大買": f5 > 8, "離季線近": d60 > -12, "跌不夠深": dd > -35, "融資使用率<5": mu < 5}
+BO = rv >= 20
+E = C.shape[0]; ent = O[K, 0]; D = days[m]; RR = ret[m]
+b0 = bt.CORE; print("Q CORE", type(b0).__name__)
+def port(keep, key=None, t0=None, t1=None, idle=True, M=10):
+    k = keep & (yr >= (t0 or 0)) & (yr < (t1 or 9999)); key = rk if key is None else key
+    tr = [(int(I[q] + 1), int(I[q] + D[q]), float(RR[q]), int(J[q]), float(key[q]), float(ent[q])) for q in np.flatnonzero(k)]
+    return bt.portfolio_sim(tr, C, dates, M, idle=bt.CORE if idle else None, slip=bt.SLIP)
+def line(nm, keep, key=None):
+    o = []
+    for w in (yr > 0, yr < 2018, yr >= 2018):
+        k = keep & w; o.append("%5d筆 %+.2f 勝%.1f" % (k.sum(), R[k].mean(), (R[k] > 0).mean() * 100))
+    p = [port(keep, key), port(keep, key, 0, 2018, False), port(keep, key, 2018, None, False), port(keep, key, idle=False), port(keep, key, idle=False, M=5)]
+    print("Q %-22s %s｜配0050 %s｜單獨前 %s｜單獨後 %s｜單獨 %s｜5檔 %s" % (nm, " / ".join(o), *["%s%%/%s" % (x.get("cagr"), x.get("mdd")) for x in p]), flush=True)
+    return p
+print("Q keys", port(np.ones(len(R), bool)))
+al = np.ones(len(R), bool); line("現在", al)
+for k_, v in FL.items(): line("剔除" + k_, ~v)
+A3 = FL["外資5日大買"] | FL["離季線近"] | FL["跌不夠深"]; A4 = A3 | FL["融資使用率<5"]
+line("剔除三項", ~A3); line("剔除四項", ~A4); line("營收優先", al, rk - 12 * BO); line("剔三項+營收優先", ~A3, rk - 12 * BO)
+n3 = sum(v.astype(int) for v in FL.values()); line("扣分制(每項+6名次)", al, rk + 6 * n3); line("扣分制+營收", al, rk + 6 * n3 - 6 * BO)
+line("排名前3%", rk < 3); line("排名前3%剔三項", (rk < 3) & ~A3)
+# 逐年
+for y in np.unique(yr):
+    k = yr == y; print("Q 年 %d 現在 %+.2f(%d) 剔三項 %+.2f(%d) 被剔 %+.2f" % (y, R[k].mean(), k.sum(), R[k & ~A3].mean() if (k & ~A3).any() else 0, (k & ~A3).sum(), R[k & A3].mean() if (k & A3).any() else 0))
+# 對照：每天隨機剔除同樣檔數
+rng = np.random.default_rng(1); cnt = np.bincount(inv, A3).astype(int); order = np.argsort(inv, kind="stable"); st_ = np.r_[0, np.cumsum(np.bincount(inv))]
+res, av = [], []
+for _ in range(60):
+    keep = al.copy()
+    for q in range(len(um)): keep[rng.choice(order[st_[q]:st_[q + 1]], cnt[q], replace=False)] = False
+    x = port(keep, idle=False); res.append(x["cagr"]); av.append(R[keep].mean())
+t = port(~A3, idle=False)["cagr"]; a_ = R[~A3].mean()
+print("Q 對照 60 次隨機剔除：單獨年化 中位 %.1f 95百分位 %.1f，剔三項 %.1f 贏過 %d；平均每筆 中位 %.2f 最高 %.2f，剔三項 %.2f" % (np.median(res), np.percentile(res, 95), t, sum(t > x for x in res), np.median(av), max(av), a_))
