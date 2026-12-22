@@ -51,7 +51,8 @@ function rec(name, ok, detail = "") { steps.push({ name, ok, detail }); console.
   const txt = sel => p.$eval(sel, e => e.innerText).catch(() => "");
   const count = sel => p.$$eval(sel, e => e.length).catch(() => 0);
   const back = async () => { await p.click("#ovBack").catch(() => {}); await wait(400); };
-  const home = async () => { await p.click("nav button[data-t=home]"); await wait(500); };
+  const home = async () => { await p.click("nav button[data-t=more]");   // 其他功能都收在「更多」
+    await wait(500); };
   const step = async (name, fn) => { try { await fn(); } catch (e) { rec(name, false, "例外：" + e.message.split("\n")[0]); await shot("err-" + name).catch(() => {}); } };
 
   // 1. 介面自動更新載入器
@@ -65,16 +66,16 @@ function rec(name, ok, detail = "") { steps.push({ name, ok, detail }); console.
   await p.goto("http://localhost:8799/app.html"); await wait(12000);
 
   await step("首頁", async () => {
+    rec("打開就是建議買進", (await p.evaluate(() => tab)) === "suggest", "");
     const m = await p.$$eval(".mstrip b", e => e.map(x => x.innerText));
     rec("首頁：加權指／櫃買指／台指近", m.filter(x => x !== "—").length === 3, m.join("、"));
-    const tiles = await count(".grid [data-tile]"); rec("首頁：功能圖示", tiles === 17, tiles + " 個");
-    rec("首頁：建議買進燈號標記", true, (await txt(".grid [data-tile=suggest] em")) || "（今天不是綠／黃燈）");
-    const nav = await p.$$eval("nav button", e => e.map(x => x.innerText.trim())); rec("底部選單", nav.length >= 5, nav.join("｜"));
-    await shot("首頁");
+    const nav = await p.$$eval("nav button", e => e.map(x => x.innerText.trim())); rec("底部選單", nav.length === 3, nav.join("｜"));
+    await shot("首頁"); await home();
+    const tiles = await count(".mgrid [data-tile]"); rec("更多：功能按鈕", tiles === 15, tiles + " 個");
   });
 
   await step("指數行情", async () => {
-    await p.click(".grid [data-tile=index]"); await wait(2500);
+    await p.click(".mgrid [data-tile=index]"); await wait(2500);
     const rows = await p.$$eval(".qr", e => e.map(x => x.innerText.replace(/\s+/g, " ")));
     const empty = rows.filter(r => /—\s*—/.test(r));
     rec("指數行情：指數與國際", rows.length > 10 && empty.length <= 1, `${rows.length} 列，沒資料 ${empty.length} 列 ${empty.join("｜").slice(0, 120)}`);
@@ -84,7 +85,7 @@ function rec(name, ok, detail = "") { steps.push({ name, ok, detail }); console.
   });
 
   await step("自選報價", async () => {
-    await p.click(".grid [data-tile=watch]"); await wait(4000);
+    await p.click("nav button[data-t=watch]"); await wait(4000);
     const rows = await p.$$eval(".qr", e => e.map(x => x.innerText.replace(/\s+/g, " ")));
     rec("自選報價：報價", rows.length >= 4 && rows.every(r => !/—\s*—\s*—/.test(r)), rows.slice(0, 6).join("｜"));
     rec("自選報價：資料時間", true, (await txt(".foot")).split("\n")[0]);
@@ -126,24 +127,25 @@ function rec(name, ok, detail = "") { steps.push({ name, ok, detail }); console.
     await p.evaluate(() => openStock("2330")); await wait(3000);
     await p.fill("#hQty", "1000"); await p.fill("#hCost", "1000"); await p.click("#hSave"); await wait(400);
     await p.fill("#aPx", "99999"); await p.click("#aUp"); await wait(400); await back(); await home();
-    await p.click(".grid [data-tile=holds]"); await wait(1500);
+    await p.click(".mgrid [data-tile=holds]"); await wait(1500);
     rec("庫存損益", (await count(".qr[data-code]")) === 1 && /\d/.test(await txt(".hsum")), (await txt(".hsum")).replace(/\s+/g, " "));
     await shot("庫存損益"); await home();
-    await p.click(".grid [data-tile=alerts]"); await wait(600);
+    await p.click(".mgrid [data-tile=alerts]"); await wait(600);
     rec("價格提醒", /99999/.test(await txt("#ovBody")), ""); await shot("價格提醒"); await back();
   });
 
   await step("建議買進", async () => {
     await p.evaluate(() => go("suggest")); await wait(4000);
-    const m = await txt("#main");
-    rec("建議買進：大盤燈號", /燈|不買/.test(await txt(".light")), (await txt(".light .lt")).replace(/\s+/g, " "));
+    let m = await txt("#main");
+    rec("建議買進：大盤燈號", /買/.test(await txt(".vd h2")) && (await count(".inds div")) === 6, (await txt(".vd h2")) + "｜" + (await txt(".inds")).replace(/\s+/g, " "));
+    await p.$$eval("#main details.btbox", e => e.forEach(x => x.open = true)); m = await txt("#main");
     rec("建議買進：急跌警示", /急跌警示/.test(m), (m.match(/大盤急跌警示[^\n]{0,40}/) || [""])[0]);
     for (const [k, n] of [["新台幣", "匯率卡片"], ["美股", "美股卡片"], ["外資台指期", "外資期貨卡片"]]) rec("建議買進：" + n, m.includes(k), (m.match(new RegExp(k + "[^\\n]{0,50}")) || [""])[0]);
     for (const v of ["s", "b", "w"]) { await p.click(`[data-sgv=${v}]`); await wait(400); const c = await count(".lc.sg"); rec("建議買進：分級 " + v, c > 0 || /沒有符合/.test(await txt("#main")), c + " 檔"); }
-    const card = await txt(".lc.sg"); rec("建議買進：卡片有停損／目標／張數", /停損/.test(card) && /萬資金/.test(card), card.replace(/\s+/g, " ").slice(0, 120));
-    for (const c of [30, 500]) { await p.click(`[data-cap="${c}"]`); await wait(300); } rec("建議買進：切換資金", /500 萬資金/.test(await txt(".lc.sg")), "");
+    const card = await txt(".lc.sg"); rec("建議買進：卡片有停損／目標／張數", /停損/.test(card) && /萬資金買/.test(card) && /本益比/.test(card), card.replace(/\s+/g, " ").slice(0, 120));
+    for (const c of [30, 500]) { await p.click(`[data-cap="${c}"]`); await wait(300); } rec("建議買進：切換資金", /500 萬資金買/.test(await txt(".lc.sg")), "");
     await p.click('[data-cap="100"]'); await wait(300);
-    await p.click("details.btbox summary"); await wait(300); rec("建議買進：說明與回測", (await count("details.btbox table tr")) > 5, (await count("details.btbox table tr")) + " 列");
+    rec("建議買進：說明與回測", (await count("details.btbox table tr")) > 5, (await count("details.btbox table tr")) + " 列");
     await shot("建議買進");
     if (await count(".lc.sg")) { await p.click(".lc.sg"); await wait(6000); rec("建議買進：點進個股", /\d/.test(await txt(".big .px")), await txt("#ovT")); await back(); }
   });
@@ -160,7 +162,7 @@ function rec(name, ok, detail = "") { steps.push({ name, ok, detail }); console.
   });
 
   await step("葛蘭碧八大法則", async () => {
-    await home(); await p.click(".grid [data-tile=gran]"); await wait(2500);
+    await home(); await p.click(".mgrid [data-tile=gran]"); await wait(2500);
     for (let i = 1; i <= 8; i++) { await p.click(`#ovBody [data-grn="${i}"]`); await wait(250); const t = await txt("#ovBody"); rec(`葛蘭碧 ${i}`, /20 年筆數/.test(t) && !/讀取中/.test(t), (t.match(/今天符合[^\n]*/) || [""])[0]); }
     await shot("葛蘭碧"); await back();
     await p.evaluate(() => openStock("2330")); await wait(7000);
@@ -180,7 +182,7 @@ function rec(name, ok, detail = "") { steps.push({ name, ok, detail }); console.
 
   for (const [k, n, sel, min] of [["ind", "類股報價", "#ovBody [data-indsel]", 10], ["news", "財經新聞", "#ovBody .news", 5], ["mops", "重大訊息", "#ovBody .news", 5], ["newlist", "新上市櫃", "#ovBody .ed", 10], ["otchist", "上櫃家數", "#ovBody .li, #ovBody .qr, #ovBody div", 1], ["settings", "設定", "#ovBody .li", 3]]) {
     await step(n, async () => {
-      await p.click(`.grid [data-tile=${k}]`); await wait(3500);
+      await p.click(`.mgrid [data-tile=${k}]`); await wait(3500);
       const c = await count(sel); rec(n, c >= min, c + " 筆");
       if (k === "ind" && c) { await p.click("#ovBody [data-indsel]"); await wait(4000); rec("類股報價：點進產業", (await count("#ovBody .qr")) > 0, (await count("#ovBody .qr")) + " 檔"); await shot("類股內容"); await back(); }
       await shot(n); await back(); await home();
@@ -188,12 +190,12 @@ function rec(name, ok, detail = "") { steps.push({ name, ok, detail }); console.
   }
 
   await step("檢查更新（APK）", async () => {
-    await p.click(".grid [data-tile=upd]"); await wait(4000);
+    await p.click("#checkUpd"); await wait(4000);
     const v = await p.evaluate(() => remoteVer); rec("檢查更新（APK）", !!(v && v.versionCode), JSON.stringify(v));
   });
 
   await step("資料狀態", async () => {
-    await p.click(".grid [data-tile=status]"); await wait(600);
+    await p.click(".mgrid [data-tile=status]"); await wait(600);
     const rows = await p.$$eval("#ovBody .li", e => e.map(x => x.innerText.replace(/\s+/g, " ")));
     for (const r of rows) rec("資料來源：" + r.replace(/[✅⚠️].*$/u, "").trim(), /✅/.test(r), r.replace(/^.*?([✅⚠️])/u, "$1"));
     await shot("資料狀態"); await back();
