@@ -10,7 +10,7 @@ import json, os, time, datetime as dt
 
 TW = dt.timezone(dt.timedelta(hours=8))
 H = 20  # 看之後幾個交易日
-VER = 29  # 回測程式版本；改版時自動重跑
+VER = 30  # 回測程式版本；改版時自動重跑
 
 
 def frames(series, dates):
@@ -1194,7 +1194,7 @@ def curve_stats(eq, dates, d0):
             "mdd": round(float((eq / peak - 1).min() * 100), 1), "years": ys, "from": dates[d0]}
 
 
-def portfolio_sim(trades, Cv, dates, M=10, idle=None, frac=1.0, slip=0.0):
+def portfolio_sim(trades, Cv, dates, M=10, idle=None, frac=1.0, slip=0.0, curve=None):
     """用一筆資金照計畫操作：最多同時 M 檔、每檔投入當時資金的 1/M、每天依排名先買。回傳資金曲線統計。
     trades: [(進場日索引, 出場日索引, 淨報酬, 股票欄, 排名, 進場價)]
     idle：閒置資金放的標的 (開盤價, 收盤價)，例如 0050，換進換出各扣一半 ETF_COST。時間順序：
@@ -1239,7 +1239,24 @@ def portfolio_sim(trades, Cv, dates, M=10, idle=None, frac=1.0, slip=0.0):
     eq = np.array(eq)
     if not len(eq):
         return {"n": 0}
+    if curve is not None:
+        curve.append((d0, eq))
     return {"n": taken, "expo": round(expo / len(eq) * 100, 1), **curve_stats(eq, dates, d0)}
+
+
+def excess_check(eq, base, go, d0):
+    """策略贏基準多少、可不可信：每年超額報酬、區塊抽樣 95% 區間、去掉最好 3 個進場波段後還剩多少"""
+    import numpy as np
+    d = np.diff(np.log(eq)) - np.diff(np.log(base))
+    n, L, g = len(d), 60, np.random.default_rng(0)
+    R = np.array([np.mean([d[x:x + L].mean() for x in g.integers(0, n - L, n // L)]) for _ in range(4000)]) * 247 * 100
+    act = np.flatnonzero(go) - d0
+    act = act[act >= 0]
+    ep = [e for e in np.split(act, np.flatnonzero(np.diff(act) > 15) + 1) if len(e)]
+    c = sorted((float(d[max(0, e[0]):min(n, e[-1] + 22)].sum()) for e in ep), reverse=True)
+    yr = lambda x: round(float(x) / n * 247 * 100, 1)
+    return {"ex": yr(d.sum()), "lo": round(float(np.percentile(R, 2.5)), 1), "hi": round(float(np.percentile(R, 97.5)), 1),
+            "p": round(float((R > 0).mean() * 100)), "epi": len(c), "win": sum(1 for x in c if x > 0), "drop3": yr(d.sum() - sum(c[:3]))}
 
 
 def plan_validate(sim, summ, X):
@@ -1359,8 +1376,11 @@ def plan_validate(sim, summ, X):
     try:
         if CORE is not None and np.isfinite(CORE[1]).any():
             T = trades(isin(["green2", "green", "rebound"]))
+            cv = []
             for key, fr in (("core/10", 1.0), ("corehalf/10", 0.5)):
-                out["port"][key] = portfolio_sim(T, Cv, dates, 10, CORE, fr, SLIP)
+                out["port"][key] = portfolio_sim(T, Cv, dates, 10, CORE, fr, SLIP, cv)
+            out["core_check"] = excess_check(cv[0][1], CORE[1][cv[0][0]:], np.isin(code, ["green2", "green", "rebound"]), cv[0][0])
+            print("  強化5 可信度｜", out["core_check"], flush=True)
             d0 = min(t[0] for t in T)
             out["port"]["recslip/10"] = portfolio_sim(T, Cv, dates, 10, None, 1.0, SLIP)
             out["port"]["0050"] = curve_stats(CORE[1][d0:] / CORE[1][d0], dates, d0)
