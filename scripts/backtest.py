@@ -10,7 +10,7 @@ import json, os, time, datetime as dt
 
 TW = dt.timezone(dt.timedelta(hours=8))
 H = 20  # 看之後幾個交易日
-VER = 30  # 回測程式版本；改版時自動重跑
+VER = 31  # 回測程式版本；改版時自動重跑
 
 
 def frames(series, dates):
@@ -398,7 +398,10 @@ def run(series, dates):
                 diagnose(O, C, V, np.concatenate(sig_i), np.concatenate(sig_j), np.concatenate(sig_s), np.concatenate(pool_pr), breadth.values, dates)
             except Exception as e:
                 import traceback; traceback.print_exc()
-            plan = plan_backtest(O, Hh, L, C, V, np.concatenate(sig_i), np.concatenate(sig_j), np.concatenate(sig_s), dates, breadth.values)
+            skip = (F["d60"] > SKIP_D60).values
+            if "f5p" in F:
+                skip = skip | (F["f5p"] > SKIP_F5).values
+            plan = plan_backtest(O, Hh, L, C, V, np.concatenate(sig_i), np.concatenate(sig_j), np.concatenate(sig_s), dates, breadth.values, skip)
     except Exception as e:
         import traceback
         traceback.print_exc()
@@ -635,6 +638,17 @@ def CRASH_RULE(ys, dd):
     """大盤急跌警示（陣列或數字都可以）：ys＝等權指數年線 20 日變化 %，dd＝距一年高點 %"""
     return ys < -1
 CRASH_DD = None
+
+
+SKIP_F5, SKIP_D60 = 8, -12   # 建議買進的排除條件：外資 5 日買超占成交量超過 8%、離季線不到 12%
+
+
+def skip_why(x):
+    """排名夠前面也不推薦的原因；沒有就回傳空字串（20 年回測：這兩種在同一天的名單裡明顯較差）"""
+    v = x.get("f5p")
+    if isinstance(v, (int, float)) and v > SKIP_F5:
+        return "外資 5 日大買"
+    return "離季線太近" if x["d60"] > SKIP_D60 else ""
 
 
 def light_state(b, mn10):
@@ -1051,7 +1065,7 @@ def diagnose(O, C, V, si, sj, ss, spr, breadth, dates):
         show(f"{y} 大盤<25%＋有流動性＋每日前10%", (rk_liq < 10) & (br < 25) & (yrs == y), oc)
 
 
-def plan_backtest(O, Hh, L, C, V, si, sj, ss, dates, breadth):
+def plan_backtest(O, Hh, L, C, V, si, sj, ss, dates, breadth, skip=None):
     """照實際操作模擬「建議買進」：訊號當天收盤後選股 → 隔天開盤買（開太高不追）→ 碰停損賣、碰目標賣、最多抱 20 天。
     訊號用逐年檢驗的分數（每年只用之前的資料學習），報酬已扣手續費和證交稅。"""
     import numpy as np, pandas as pd
@@ -1081,6 +1095,8 @@ def plan_backtest(O, Hh, L, C, V, si, sj, ss, dates, breadth):
     lastc = pd.DataFrame(Cw).ffill(axis=1).values[:, -1]
 
     inlist = rank < TIERS[-1][2]                         # 在推薦名單內（前 12%）
+    if skip is not None:
+        inlist &= ~skip[si, sj]                          # 排除外資 5 日大買、離季線太近的
 
     def sim(ks, kt, sel=None, full=False):
         stop = px - ks * a
@@ -1582,7 +1598,7 @@ def score_today(series, dates, fund=None, ind=None, top=150, warn=None):
         pr = max(0, min(100, bisect.bisect_right(m["q"], sc) - 1))
         out[c] = pr
         rows.append({"c": c, "n": rs[-1][1], "m": rs[-1][2], "px": round(px, 2), "ch": round(x["ch"], 2), "ai": pr,
-                     "raw": round(sc, 2), "ic": (ind or {}).get(c, ""), "pts": sorted(pts, key=lambda z: -z[1])[:6],
+                     "raw": round(sc, 2), "why": skip_why(x), "ic": (ind or {}).get(c, ""), "pts": sorted(pts, key=lambda z: -z[1])[:6],
                      "v20": round(v20), "pos": round(pos, 1), "atr": round(atr, 2), "amt": round(x["amt"], 2), "lo10": round(min(L[-10:]), 2), "d60": round(x["d60"], 1), "r60": round(x["r60"], 1), "dd": round(x["dd"], 1),
                      **{k: v for k, v in ((fund or {}).get("s", {}).get(c, {})).items() if k in ("pe", "dy", "pb", "rvy", "fs", "ts", "mb20")}})
     rows.sort(key=lambda r: -r["raw"])
@@ -1590,10 +1606,15 @@ def score_today(series, dates, fund=None, ind=None, top=150, warn=None):
     ks, kt = plan.get("ks", 2.0), plan.get("kt", 4.0)
     warn = warn or {}
     liquid = [r for r in rows if r["amt"] >= LIQ]
+    skipped = []
     for i, r in enumerate(liquid):
         rk = i / len(liquid) * 100
         if r["c"] in warn:
             r["warn"] = warn[r["c"]]
+            continue
+        if r["why"]:
+            if rk < TIERS[-1][2]:
+                skipped.append([r["c"], r["n"], r["why"]])
             continue
         for name, lo, hi in TIERS:
             if lo <= rk < hi:
@@ -1620,10 +1641,10 @@ def score_today(series, dates, fund=None, ind=None, top=150, warn=None):
     keep = {r["c"] for r in rows[:top]} | {r["c"] for r in recs}
     res = {"date": last, "plan": {k: plan.get(k) for k in ("ks", "kt", "hold", "cost", "liq", "tiers", "years", "states", "valid")} if plan else None, "track": track, "state": state, "crash": crash, "m20": round(mmb, 1) if mmb is not None else None, "fx": fxo, "glob": gl, "fut": _load_json("cache/fut_sum.json"), "mn10": round(mn10, 1), "model_test": m.get("test"), "dec": m.get("test_dec"), "base": m.get("test_base"),
            "top5": m.get("test_top5"), "top10": m.get("test_top"), "wf": m.get("wf"), "breadth": round(breadth, 1), "bh": bh,
-           "items": [r for r in rows if r["c"] in keep], "n": len(rows), "nliq": len(liquid)}
+           "items": [r for r in rows if r["c"] in keep], "n": len(rows), "nliq": len(liquid), "skip": skipped}
     os.makedirs("out", exist_ok=True)
     json.dump(res, open("out/ai.json", "w", encoding="utf-8"), ensure_ascii=False, separators=(",", ":"))
-    print(f"數據評分：{len(rows)} 檔（有流動性 {len(liquid)} 檔），建議買進 " + "／".join(f"{sum(1 for r in recs if r['tier'] == t[0])}" for t in TIERS) + f" 檔，處置股排除 {sum(1 for r in rows if r.get('warn'))} 檔", flush=True)
+    print(f"數據評分：{len(rows)} 檔（有流動性 {len(liquid)} 檔），建議買進 " + "／".join(f"{sum(1 for r in recs if r['tier'] == t[0])}" for t in TIERS) + f" 檔，條件排除 {len(skipped)} 檔，處置股排除 {sum(1 for r in rows if r.get('warn'))} 檔", flush=True)
     return out
 
 

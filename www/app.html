@@ -289,7 +289,7 @@ function openUrl(u){try{if(window.Capacitor&&Capacitor.Plugins.Browser){Capacito
 const IND={"01":"水泥","02":"食品","03":"塑膠","04":"紡織纖維","05":"電機機械","06":"電器電纜","08":"玻璃陶瓷","09":"造紙","10":"鋼鐵","11":"橡膠","12":"汽車","14":"建材營造","15":"航運","16":"觀光餐旅","17":"金融保險","18":"貿易百貨","19":"綜合","20":"其他","21":"化學","22":"生技醫療","23":"油電燃氣","24":"半導體","25":"電腦及週邊","26":"光電","27":"通信網路","28":"電子零組件","29":"電子通路","30":"資訊服務","31":"其他電子","32":"文化創意","33":"農業科技","34":"電子商務","35":"綠能環保","36":"數位雲端","37":"運動休閒","38":"居家生活","80":"管理股票","91":"存託憑證"};
 const indName=v=>{v=String(v??"").trim();if(!v)return"";return IND[v.padStart(2,"0")]||v};
 
-const UI_V=65; // 介面版本，要和 ota.json 一致
+const UI_V=66; // 介面版本，要和 ota.json 一致
 /* ===== 狀態 ===== */
 let S=Object.assign({swap:false,auto:true,int:10,fs:"m"},store.get("settings",{}));
 if(S.int===20&&!S.intSet)S.int=10; // 舊預設 20 秒改成 10 秒（使用者自己選過的不動）
@@ -793,7 +793,7 @@ function renderSuggest(){
      <b>燈號</b>：全市場有幾成股票站在季線（60 日均線）之上。20 年資料顯示，<b>低檔股能不能賺，主要看進場時大盤是不是超跌</b>，比選哪一檔更重要：</div>
      <table><tr><th>燈號</th><th>天數</th><th>勝率</th><th>平均每筆</th><th>最多套牢</th></tr>${P.states.filter(x=>LIGHT[x[0]]).map(x=>`<tr><td style="color:${LIGHT[x[0]][1]}">${LIGHT[x[0]][0].replace(/・.*/,"")}${x[0]==="green2"?"・回升":x[0]==="green"?"・探底":""}</td><td>${x[3].ndays||0}</td><td>${F(x[3].win,0)}%</td><td class="${cls(x[3].avg)}">${pct(x[3].avg,1)}</td><td>${pct(x[3].mae,1)}</td></tr>`).join("")}</table>
      <div class="foot" style="padding:4px 0 0">綠燈＝大盤站上季線 15% 以下；「回升」＝已比近 10 日低點高 2 個百分點以上。反彈初期＝近 10 日曾低於 15%、已回升 3 點以上、仍在 30% 以下。黃燈＝15～25%。「最多套牢」是買進後持有期間平均最深跌到多少。</div>
-     <div style="padding-top:6px;line-height:1.7"><b>選股</b>：用 20 年還原股價、營收、法人、融資融券、匯率、美股和大盤多空訓練的模型，每天收盤後在日均成交 ${F(P.liq*10000,0)} 萬以上的低檔股中排名，${SGV==="s"?"前 3%":SGV==="b"?"3～6%":"6～12%"}列在這一級；處置股、跌停股、極端崩跌股不列入。<br>
+     <div style="padding-top:6px;line-height:1.7"><b>選股</b>：用 20 年還原股價、營收、法人、融資融券、匯率、美股和大盤多空訓練的模型，每天收盤後在日均成交 ${F(P.liq*10000,0)} 萬以上的低檔股中排名，${SGV==="s"?"前 3%":SGV==="b"?"3～6%":"6～12%"}列在這一級；處置股、跌停股、極端崩跌股不列入；<b>外資 5 日買超占成交量 8% 以上</b>，或<b>離季線不到 12%</b> 的也不列入，因為回測顯示這兩種在同一天的名單裡表現較差。<br>
      <b>操作</b>：隔天開盤買進（開盤高於「不追價」就放棄）→ 跌破停損價賣出 → 碰到目標價賣出 → 都沒碰到，第 ${P.hold} 天收盤賣出。<br>
      <b>停損</b>＝參考價 − ${P.ks} 倍 ATR；<b>目標</b>＝${P.kt?"參考價 ＋ "+P.kt+" 倍 ATR":"不設，抱滿 "+P.hold+" 天"}（ATR 是這檔股票平均每天的波動幅度）。這組數字是從 20 種停損／目標組合中，用歷史資料挑出來的。<br>
      <b>實測</b>：把這套做法套回過去每一天（每年只用之前的資料選股），已扣手續費和證交稅 ${F(P.cost,2)}%。</div>
@@ -817,6 +817,7 @@ function renderSuggest(){
   h+=`<div class="sec"><span>${SGV==="s"?"今日排名前 3%":SGV==="b"?"排名 3～6%":"排名 6～12%"}・${cur.length} 檔</span><span>依 ${esc(aiD.date.slice(5))} 收盤</span></div>`;
   if(!go)h+=`<div class="foot" style="color:${SI[1]};padding:8px 12px;border-bottom:1px solid var(--line)"><b>${SI[0]}：今天不建議進場。</b>下面的名單只是「如果要買，模型排名最高的股票」，請等綠燈或黃燈再動作。</div>`;
   h+=`<div style="${go?"":"opacity:.5"}">`+(cur.slice(0,80).map(sugCard).join("")||`<div class="empty">今天這一級沒有符合的股票<br><br>可以切換其他分級看看</div>`)+`</div>`;
+  if((aiD.skip||[]).length)h+=`<details class="btbox"><summary>🚫 排名夠前面但今天不推薦：${aiD.skip.length} 檔</summary>${aiD.skip.map(z=>`<div class="li" data-code="${z[0]}"><div class="l">${esc(z[1])} <small>${z[0]}</small></div><div class="r">${esc(z[2])}</div></div>`).join("")}<div class="foot" style="padding:6px 0 0">外資短期大買或離季線太近的低檔股，歷史上同一天比名單裡其他股票差，所以先不推薦。</div></details>`;
   h+=`<div class="sec"><span>想了解更多</span></div>`+ex;
   h+=`<div class="foot">名單依最近一個交易日收盤後的資料計算，適用於下一個交易日。盤中會即時標示「可進場／已高於不追價／已跌破停損價」。<br><b style="color:#ffd27a">依公開資料以統計模型計算，僅供參考，不構成投資建議；買賣請自行判斷並控制風險。</b></div>`;
   $("main").innerHTML=h;
