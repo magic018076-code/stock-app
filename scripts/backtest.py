@@ -1584,7 +1584,7 @@ def score_today(series, dates, fund=None, ind=None, top=150, warn=None):
         rows.append({"c": c, "n": rs[-1][1], "m": rs[-1][2], "px": round(px, 2), "ch": round(x["ch"], 2), "ai": pr,
                      "raw": round(sc, 2), "ic": (ind or {}).get(c, ""), "pts": sorted(pts, key=lambda z: -z[1])[:6],
                      "v20": round(v20), "pos": round(pos, 1), "atr": round(atr, 2), "amt": round(x["amt"], 2), "lo10": round(min(L[-10:]), 2), "d60": round(x["d60"], 1), "r60": round(x["r60"], 1), "dd": round(x["dd"], 1),
-                     **{k: v for k, v in ((fund or {}).get("s", {}).get(c, {})).items() if k in ("pe", "dy", "pb", "rvy", "fs", "ts")}})
+                     **{k: v for k, v in ((fund or {}).get("s", {}).get(c, {})).items() if k in ("pe", "dy", "pb", "rvy", "fs", "ts", "mb20")}})
     rows.sort(key=lambda r: -r["raw"])
     # ---------- 建議買進：有流動性、不是處置股的，依今天排名分級，並附交易計畫 ----------
     ks, kt = plan.get("ks", 2.0), plan.get("kt", 4.0)
@@ -1618,7 +1618,7 @@ def score_today(series, dates, fund=None, ind=None, top=150, warn=None):
     recs = [r for r in rows if r.get("tier")]
     track = update_track(series, last, recs if state in GO else [])   # 紅燈的日子不算推薦
     keep = {r["c"] for r in rows[:top]} | {r["c"] for r in recs}
-    res = {"date": last, "plan": {k: plan.get(k) for k in ("ks", "kt", "hold", "cost", "liq", "tiers", "years", "states", "valid")} if plan else None, "track": track, "state": state, "crash": crash, "fx": fxo, "glob": gl, "fut": _load_json("cache/fut_sum.json"), "mn10": round(mn10, 1), "model_test": m.get("test"), "dec": m.get("test_dec"), "base": m.get("test_base"),
+    res = {"date": last, "plan": {k: plan.get(k) for k in ("ks", "kt", "hold", "cost", "liq", "tiers", "years", "states", "valid")} if plan else None, "track": track, "state": state, "crash": crash, "m20": round(mmb, 1) if mmb is not None else None, "fx": fxo, "glob": gl, "fut": _load_json("cache/fut_sum.json"), "mn10": round(mn10, 1), "model_test": m.get("test"), "dec": m.get("test_dec"), "base": m.get("test_base"),
            "top5": m.get("test_top5"), "top10": m.get("test_top"), "wf": m.get("wf"), "breadth": round(breadth, 1), "bh": bh,
            "items": [r for r in rows if r["c"] in keep], "n": len(rows), "nliq": len(liquid)}
     os.makedirs("out", exist_ok=True)

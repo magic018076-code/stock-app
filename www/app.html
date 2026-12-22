@@ -289,7 +289,7 @@ function openUrl(u){try{if(window.Capacitor&&Capacitor.Plugins.Browser){Capacito
 const IND={"01":"水泥","02":"食品","03":"塑膠","04":"紡織纖維","05":"電機機械","06":"電器電纜","08":"玻璃陶瓷","09":"造紙","10":"鋼鐵","11":"橡膠","12":"汽車","14":"建材營造","15":"航運","16":"觀光餐旅","17":"金融保險","18":"貿易百貨","19":"綜合","20":"其他","21":"化學","22":"生技醫療","23":"油電燃氣","24":"半導體","25":"電腦及週邊","26":"光電","27":"通信網路","28":"電子零組件","29":"電子通路","30":"資訊服務","31":"其他電子","32":"文化創意","33":"農業科技","34":"電子商務","35":"綠能環保","36":"數位雲端","37":"運動休閒","38":"居家生活","80":"管理股票","91":"存託憑證"};
 const indName=v=>{v=String(v??"").trim();if(!v)return"";return IND[v.padStart(2,"0")]||v};
 
-const UI_V=63; // 介面版本，要和 ota.json 一致
+const UI_V=64; // 介面版本，要和 ota.json 一致
 /* ===== 狀態 ===== */
 let S=Object.assign({swap:false,auto:true,int:10,fs:"m"},store.get("settings",{}));
 if(S.int===20&&!S.intSet)S.int=10; // 舊預設 20 秒改成 10 秒（使用者自己選過的不動）
@@ -335,7 +335,7 @@ async function dailyAny(){for(let i=0;i<25&&!(daily&&daily.rows&&Object.keys(dai
 async function loadDaily0(force){
   const base=cloudDaily().catch(()=>null),had=daily&&daily.rows?daily:{rows:{}};
   let done=false;
-  base.then(j=>{if(j&&!done&&(!daily||!daily.rows||!Object.keys(daily.rows).length)){daily={...j,partial:true};rerender()}});
+  base.then(j=>{if(j&&!done&&(!daily||!daily.rows||!Object.keys(daily.rows).length||j.date>(daily.date||""))){daily={...j,partial:true};redraw()}});
   daily=await cached("daily",4,async()=>{
     const L=getJSON("https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL",40000).then(v=>{
       const out={};let date="";for(const r of v){const c=String(r.Code).trim();if(!okCode(c))continue;date=r.Date||date;out[c]=[r.Name.trim(),"上市",num(r.ClosingPrice),num(r.Change),num(r.OpeningPrice),num(r.HighestPrice),num(r.LowestPrice),num(r.TradeVolume)/1000,num(r.TradeValue)]}
@@ -436,9 +436,10 @@ async function loadFut(mt,cid){
   const j=await postJSON("https://mis.taifex.com.tw/futures/api/getQuoteList",{MarketType:mt,SymbolType:"F",KindID:"1",CID:cid,ExpireMonth:"",RowSize:"全部",PageNo:"",SortColumn:"",AscDesc:"A"});
   return ((j.RtData&&j.RtData.QuoteList)||[]).map(x=>({id:x.SymbolID,n:x.DispCName,px:num(x.CLastPrice),ref:num(x.CRefPrice),ch:num(x.CDiff),pct:num(x.CDiffRate),o:num(x.COpenPrice),h:num(x.CHighPrice),l:num(x.CLowPrice),v:num(x.CTotalVolume),t:String(x.CTime||""),bs:num(x.CBestBidSize),as:num(x.CBestAskSize),spot:/-(S|P)$/.test(x.SymbolID)}));
 }
-async function loadFutures(){
+async function loadFutures(lite){
   const out={day:[],night:[]};
-  await Promise.all([["day","0"],["night","1"]].flatMap(([k,mt])=>["TXF","MXF"].map(async cid=>{try{out[k].push(...(await loadFut(mt,cid)))}catch(e){}})));
+  if(lite){try{out.day.push(...(await loadFut("0","TXF")))}catch(e){}out.day.push(...fut.day.filter(x=>/^MXF/.test(x.id)));out.night=fut.night}
+  else await Promise.all([["day","0"],["night","1"]].flatMap(([k,mt])=>["TXF","MXF"].map(async cid=>{try{out[k].push(...(await loadFut(mt,cid)))}catch(e){}})));
   const so=(a,b)=>(a.id.slice(0,3)===b.id.slice(0,3)?a.id.localeCompare(b.id):a.id.startsWith("TXF")?-1:1);
   out.day.sort(so);out.night.sort(so);
   // 開盤前期交所還沒有成交價：先用上次看到的報價，沒有就用參考價（前一日結算），不要整排空白
@@ -761,7 +762,7 @@ function verdict(stn,T){const c=crashOn();
   return ["只適合小量買","#ffb020",stn==="rebound"?"大盤剛從超跌反彈，優勢比綠燈小很多，不要追高。":"大盤偏弱但還不到嚴重超跌，優勢不大。"]}
 // 六個市場指標：一眼看完，點開看說明與 20 年統計
 function indBox(){
-  const g=aiD.glob||{},x=aiD.fx||{},u=aiD.fut||{},c=aiD.crash||{},mm=(fund&&fund.mm)||[],m20=mm.length>20?(mm[mm.length-1][1]/mm[mm.length-21][1]-1)*100:null;
+  const g=aiD.glob||{},x=aiD.fx||{},u=aiD.fut||{},c=aiD.crash||{},mm=(fund&&fund.mm)||[],m20=typeof aiD.m20==="number"?aiD.m20:mm.length>20?(mm[mm.length-1][1]/mm[mm.length-21][1]-1)*100:null;
   const W="#ffb020",R="#ff5a4a",G="#25d925",N="#aaa",t=(n,v,w,k)=>`<div><span>${n}</span><b>${v}</b><small style="color:${k}">${w}</small></div>`,b=aiD.breadth;
   return `<div class="inds">${t("站上季線",F(b,0)+"%",b<15?"嚴重超跌":b<25?"偏弱":b<40?"普通":"偏強",b<15?G:b<25?W:N)}
    ${t("急跌警示",c.on?"有":"無",c.on?"張數減半":"年線仍向上",c.on?R:G)}
@@ -774,7 +775,7 @@ function indBox(){
 function sugMore(x){const t=[],f=fd(x.c),L=granD&&granD.date===aiD.date&&granD.lists||{};
   for(const r of GRAN){const st=granStat(r[0]),good=r[1]==="買"?st.ex>.3:st.ex<-.3;if(good&&(L[r[0]]||[]).some(y=>y.c===x.c))t.push([r[1]==="買"?"葛蘭碧買點・"+r[2]:"⚠ 葛蘭碧賣點・"+r[2],r[1]==="買"?"var(--up)":"var(--down)"])}
   const s=(v,n)=>typeof v==="number"&&Math.abs(v)>=3&&t.push([n+(v>0?"連買 ":"連賣 ")+Math.abs(v)+" 天",v>0?"var(--up)":"var(--down)"]);s(x.fs,"外資");s(x.ts,"投信");
-  if(typeof f.mb20==="number"&&Math.abs(f.mb20)>=10)t.push(["融資 20 日 "+pct(f.mb20,1),""]);
+  const mb=typeof x.mb20==="number"?x.mb20:f.mb20;if(typeof mb==="number"&&Math.abs(mb)>=10)t.push(["融資 20 日 "+pct(mb,1),""]);
   if(typeof x.rvy==="number")t.push(["營收年增 "+yoyT(x.rvy),x.rvy>0?"var(--up)":"var(--down)"]);
   t.push([x.pe>0?"本益比 "+F(x.pe,1):"目前虧損或無本益比",""]);
   return `<div class="tags">${t.map(z=>`<span class="tg" ${z[1]?`style="color:${z[1]}"`:""}>${z[0]}</span>`).join("")}</div>`}
@@ -824,7 +825,7 @@ function renderSuggest(){
    10 年實測：低檔股的各種「突破」照實際操作都不賺；有效的是「強勢股剛創一年新高」。
    雲端每天收盤後列出：今日突破（可進場）、即將突破（離一年新高 3% 內，觀察）、近期突破追蹤。 */
 let brkD=null,RSC=store.get("rsC",""),RSV=store.get("rsV","today");
-async function loadBrk(force){brkD=await cached("brk",4,async()=>{const j=await getJSON(LB_URL.replace("lowbase.json","brk.json")+"?t="+Math.floor(Date.now()/600000));if(!j.today)throw new Error("bad");return j},force).catch(()=>brkD)}
+async function loadBrk(force){brkD=await cached("brk",0.5,async()=>{const j=await getJSON(LB_URL.replace("lowbase.json","brk.json")+"?t="+Math.floor(Date.now()/600000));if(!j.today)throw new Error("bad");return j},force).catch(()=>brkD)}
 const brkCat=x=>{const n=(x.ic&&IND[x.ic])||"";return !n?"":TECH.has(n)?"T":n==="金融保險"?"F":"C"};
 function brkLists(){const f=a=>(a||[]).filter(x=>!RSC||brkCat(x)===RSC);return brkD?{today:f(brkD.today),near:f(brkD.near),recent:f(brkD.recent)}:{today:[],near:[],recent:[]}}
 function riseList(){const L=brkLists();return (L[RSV]||[]).map(x=>[x])}
@@ -888,7 +889,7 @@ function renderRise(){
 /* ===== 數據精選 =====
    雲端用 10 年還原股價校準的模型（2017～2022 學習、2023 之後檢驗），每天收盤後幫低檔區股票打分數（0～100 百分位）。 */
 let aiD=null,AIC=store.get("aiC","");
-async function loadAI(force){aiD=await cached("ai",4,async()=>{const j=await getJSON(LB_URL.replace("lowbase.json","ai.json")+"?t="+Math.floor(Date.now()/600000));if(!j.items)throw new Error("bad");return j},force).catch(()=>aiD)}
+async function loadAI(force){aiD=await cached("ai",0.25,async()=>{const j=await getJSON(LB_URL.replace("lowbase.json","ai.json")+"?t="+Math.floor(Date.now()/600000));if(!j.items)throw new Error("bad");return j},force).catch(()=>aiD)}
 const aiCol=v=>v>=90?"#e8322a":v>=70?"#ff7a1a":"#555";
 const aiBadge=v=>typeof v==="number"?`<span class="aib" style="border-color:${aiCol(v)};color:${v>=70?aiCol(v):"#999"}">數據 ${v}</span>`:"";
 function aiDec(v){const d=aiD&&aiD.dec;if(!d)return null;const r=d.find(x=>v>=x[0]&&v<x[0]+10);return r&&r[1]&&r[1].n?r[1]:null}
@@ -996,13 +997,13 @@ function kLegend(bars,i){
 const KF_URL="https://raw.githubusercontent.com/magic018076-code/stock-app/data/k/";
 let kfMem={};
 const kd=n=>{const s=String(n);return s.slice(0,4)+"-"+s.slice(4,6)+"-"+s.slice(6)};
+const kStamp=()=>aiD&&aiD.date||today();let kfS={};   // 每檔 K 線是哪一天的
 async function loadKFile(c){
-  if(kfMem[c])return kfMem[c];
-  const key="kf_"+c,hit=store.get(key,null),stamp=lowbase&&lowbase.date||today();
-  if(hit&&hit.s===stamp){kfMem[c]=hit.v;return hit.v}
+  const stamp=kStamp();if(kfMem[c]&&kfS[c]===stamp)return kfMem[c];
+  const key="kf_"+c;
   const j=await getJSON(KF_URL+c+".json?s="+stamp,12000);
   const v={d:j.d.map(b=>[kd(b[0]),...b.slice(1)]),w:j.w.map(b=>[kd(b[0]),...b.slice(1)]),m:j.m.map(b=>[kd(b[0]),...b.slice(1)]),y0:j.y0||0,rv:j.rv||[],fi:j.fi||[]};
-  kfMem[c]=v;store.set(key,{s:stamp,v});
+  kfMem[c]=v;kfS[c]=stamp;store.set(key,{s:stamp,v});
   // 手機只保留最近看過的 30 檔，避免存太多
   const ix=store.get("kfIdx",[]).filter(x=>x!==c);ix.push(c);while(ix.length>30)store.del("kf_"+ix.shift());store.set("kfIdx",ix);
   return v;
@@ -1025,8 +1026,9 @@ function kBars(c){
 }
 let kLoading={};
 async function ensureHist(c){
-  if(kfMem[c])return drawK();
-  if(kLoading["f_"+c]!==2){kLoading["f_"+c]=1;try{await loadKFile(c);if(ovKind==="stock"&&ovArg===c)renderStock();return}catch(e){kLoading["f_"+c]=2}}
+  if(!kfMem[c]){const o=store.get("kf_"+c,null);if(o&&o.v&&o.v.d&&Date.now()-Date.parse(o.s)<20*864e5){kfMem[c]=o.v;kfS[c]=o.s;if(ovKind==="stock"&&ovArg===c)renderStock()}}   // 看過的先顯示舊的
+  if(kfMem[c]&&kfS[c]===kStamp())return drawK();
+  if(kLoading["f_"+c]!==2){kLoading["f_"+c]=1;try{await loadKFile(c);if(ovKind==="stock"&&ovArg===c)renderStock();return}catch(e){if(kfMem[c])return;kLoading["f_"+c]=2}}
   const need=KN[kMode][0],key=c+"_"+need;if(kLoading[key])return;kLoading[key]=1;
   const h=await loadHist(c,need,part=>{histMem[c]=part;if(ovKind==="stock"&&ovArg===c)drawK()});
   histMem[c]=h;if(ovKind==="stock"&&ovArg===c)drawK();
@@ -1037,7 +1039,7 @@ function kBand_old(c){const x=lbItem(c);if(!x||!x.bhi)return null;const L=x.len[
 async function loadOlder(c){
   const f=kfMem[c];if(!f||f._busy||!f.d.length)return;if(f._next===undefined)f._next=+f.d[0][0].slice(0,4);const target=f._next;
   if(!f.y0||target<f.y0)return;f._busy=1;f._next=target-1;
-  try{const j=await getJSON(KF_URL.replace(/\/k\/$/,"/kd/")+c+"/"+target+".json?s="+(lowbase&&lowbase.date||today()),12000);
+  try{const j=await getJSON(KF_URL.replace(/\/k\/$/,"/kd/")+c+"/"+target+".json?s="+(aiD&&aiD.date||today()),12000);
     const mp={};for(const b of j)mp[kd(b[0])]=[kd(b[0]),...b.slice(1)];for(const b of f.d)mp[b[0]]=b;
     const add=Object.keys(mp).length-f.d.length;f.d=Object.values(mp).sort((a,b)=>a[0].localeCompare(b[0]));kView.off+=0;if(add>0&&ovKind==="stock"&&ovArg===c)drawK()}
   catch(e){f._next=target}finally{f._busy=0}
@@ -1264,7 +1266,7 @@ let ovKind=null,ovArg=null;
 let ovStack=[];
 function openOv(kind,arg){if(kind==="lowbase"){go("suggest");return}
   if(ovKind&&!(ovKind===kind&&ovArg===arg)){ovStack.push([ovKind,ovArg,$("ovBody").scrollTop]);if(ovStack.length>10)ovStack.shift()}
-  ovKind=kind;ovArg=arg;$("ovBody").innerHTML="";$("ovBody").onclick=null;$("ov").classList.add("on");renderOv()}
+  ovKind=kind;ovArg=arg;$("ovBody").innerHTML="";$("ovBody").onclick=null;$("ov").classList.add("on");renderOv();if(OVN[kind])need(OVN[kind])}
 function closeOv(all){
   if(!all&&ovStack.length){const [k,a,y]=ovStack.pop();ovKind=k;ovArg=a;$("ovBody").innerHTML="";$("ovBody").onclick=null;
     if(k==="stock")openStock(a);else renderOv();setTimeout(()=>{$("ovBody").scrollTop=y},30);return}
@@ -1277,7 +1279,7 @@ let mopsMine=false,searchQ="";
 function renderOv(){
   const T=$("ovT"),B=$("ovBody");$("ovR").innerHTML="";
   if(ovKind==="stock")return renderStock();
-  if(ovKind==="gran"){T.innerHTML="葛蘭碧八大法則";B.innerHTML=granOvHTML();if(!granD)loadGran(false).then(()=>ovKind==="gran"&&renderOv());return}
+  if(ovKind==="gran"){T.innerHTML="葛蘭碧八大法則";B.innerHTML=granOvHTML();return}
   if(ovKind==="search"){
     const g=curGroup()||groups[0];T.innerHTML="加入自選";
     const s=searchQ.trim().toLowerCase(),all=new Set([...Object.keys(daily.rows||{}),...Object.keys(info.rows||{})]);
@@ -1350,12 +1352,12 @@ function renderOv(){
     $("swColor").onclick=()=>{S.swap=!S.swap;saveS();applyS();renderOv()};
     $("swAuto").onclick=()=>{S.auto=!S.auto;saveS();renderOv()};
     $("swFee").onclick=()=>{S.fee=S.fee===false;saveS();renderOv()};
-    $("refAll").onclick=()=>{toast("更新中…");boot(true).then(()=>toast("已更新全部資料"))};
+    $("refAll").onclick=()=>{toast("更新中…");Promise.all([boot(true),need(Object.keys(LD).filter(k=>k!=="ai"),true),loadUS()]).then(()=>toast("已更新全部資料"))};
     $("clrCache").onclick=()=>{["c_daily","c_info","c_news","c_mops","status"].forEach(store.del);status={};toast("已清除，重新讀取中…");boot(true)};
     return;
   }
   if(ovKind==="status"){
-    T.innerHTML="資料狀態";const names={lowbase:"低檔盤整（每日計算）",insti:"三大法人（個股）",marginS:"融資融券（個股）",flows:"三大法人／信用交易（市場）",rt:"台股即時報價",fut:"期貨（日盤／夜盤）",us:"美股",daily:"台股收盤行情",info:"公司基本資料",news:"財經新聞",mops:"重大訊息"};
+    T.innerHTML="資料狀態";const names={ai:"建議買進（雲端計算）",insti:"三大法人（個股）",marginS:"融資融券（個股）",flows:"三大法人／信用交易（市場）",rt:"台股即時報價",fut:"期貨（日盤／夜盤）",us:"美股",daily:"台股收盤行情",info:"公司基本資料",news:"財經新聞",mops:"重大訊息"};
     B.innerHTML=Object.entries(names).map(([k,n])=>{const s=status[k];return `<div class="li"><div class="l">${n}${s&&!s.ok&&s.err?`<small style="color:#ff9b7a">${esc(s.err)}</small>`:""}</div><div class="r">${s?(s.ok?"✅ ":"⚠️ ")+s.t:"尚未更新"}</div></div>`}).join("");return;
   }
 }
@@ -1417,7 +1419,7 @@ function lbStockHTML(c){return granHTML(c)} // 低檔選股已移除，這裡改
    定義和雲端 backtest.py 的 gran_masks／gran_last 相同；每一條都用 20 年資料驗證過（雲端 gran.json）。 */
 const GRAN=[[1,"買","突破季線","季線走平或翻揚，股價從季線下方（近 20 天至少 10 天在線下）突破站上季線"],[2,"買","假跌破","季線仍上揚，股價短暫跌破季線（近 20 天在線下不超過 5 天）又馬上站回"],[3,"買","回測季線有撐","季線上揚，股價回檔到季線附近（2% 內）沒有跌破，今天收紅轉強"],[4,"買","跌深反彈","股價在季線下方超過 15%（負乖離過大），今天收紅"],[5,"賣","跌破季線","季線走平或下彎，股價從季線上方（近 20 天至少 10 天在線上）跌破季線"],[6,"賣","假突破","季線仍下彎，股價短暫站上季線（近 20 天在線上不超過 5 天）又跌回"],[7,"賣","反彈遇壓","季線下彎，股價反彈到季線附近（2% 內）沒有站上，今天收黑轉弱"],[8,"賣","漲多拉回","股價在季線上方超過 20%（正乖離過大），今天收黑"]];
 let granD=null,GRN=store.get("grn",1);
-async function loadGran(force){granD=await cached("gran",4,async()=>{const j=await getJSON(LB_URL.replace("lowbase.json","gran.json")+"?t="+Math.floor(Date.now()/600000));if(!j.lists)throw new Error("bad");return j},force).catch(()=>granD)}
+async function loadGran(force){granD=await cached("gran",0.5,async()=>{const j=await getJSON(LB_URL.replace("lowbase.json","gran.json")+"?t="+Math.floor(Date.now()/600000));if(!j.lists)throw new Error("bad");return j},force).catch(()=>granD)}
 function granLast(d){ // d：[[日期,開,高,低,收,量],...]
   const n=d.length;if(n<90)return [];const C=d.map(b=>b[4]),H=d.map(b=>b[2]),L=d.map(b=>b[3]);
   const ma=k=>{let t=0;for(let i=k-59;i<=k;i++)t+=C[i];return t/60},m60=ma(n-1),m1=ma(n-2),m5=ma(n-6),s=(m60/m5-1)*100,bel=k=>C[k]<ma(k);
@@ -1486,7 +1488,7 @@ function bindStockForms(c){
 }
 async function openStock(c){
   kView={n:0,off:0};kFull=false;document.body.style.overflow="";
-  openOv("stock",c);ensureHist(c);if(!insti.m)loadInsti(false).then(()=>ovKind==="stock"&&renderStock());if(!Object.keys(marginS).length)loadMarginS(false).then(()=>ovKind==="stock"&&renderStock());
+  openOv("stock",c);ensureHist(c);
   try{await loadRT([c]);if(ovKind==="stock"&&ovArg===c)renderStock()}catch(e){}
 }
 
@@ -1501,7 +1503,7 @@ function go(t){
   if(t==="add"){searchQ="";openOv("search");setTimeout(()=>$("sq")&&$("sq").focus(),80);return}
   if(t==="lowbase"||t==="pick"||t==="home")t="suggest";
   tab=t;$("main").scrollTop=0;render();
-  if(t==="watch"||t==="home"||t==="pick"||t==="suggest"||t==="rise"||t==="ai"||t==="market")refreshRT();if(t==="suggest"||t==="market")refreshIntl();if(t==="intl")refreshIntl();
+  if(t==="watch"||t==="home"||t==="pick"||t==="suggest"||t==="rise"||t==="ai"||t==="market")refreshRT();if(t==="suggest"||t==="market"||t==="intl")refreshIntl();need(TABN[t]);
 }
 $("nav").onclick=e=>{const b=e.target.closest("button");if(!b)return;if(b.dataset.t==="watch"&&(gSel==="h:"||(/^g:/.test(gSel)&&!curGroup()))){gSel="g:0";store.set("gSel",gSel)}go(b.dataset.t)};
 // 手機系統字體放大時，App 的字也會被放大；量出放大倍數後抵銷，讓字體大小以 App 設定為準
@@ -1589,8 +1591,8 @@ function rerender(){checkAlerts();const ae=document.activeElement;if(ae&&ae.tagN
   if(busyScroll()){if(!rrPending){rrPending=true;const w=()=>{if(busyScroll())return setTimeout(w,250);rrPending=false;rerender()};setTimeout(w,250)}return}
   keepScroll(()=>{if(!ovKind)render();else if(ovKind==="stock")renderStock()})}
 let rtBusyAt=0;
-async function refreshRT(){
-  if(rtBusy&&Date.now()-rtBusyAt<12000)return;rtBusy=true;rtBusyAt=Date.now();
+let rtSig="",rtAgain=false;
+function rtCodes(){
   const g=curGroup(),lb=lowbase?lbView():null;
   const codes=tab==="watch"?(g?g.codes:gSel==="h:"?Object.keys(holds):presetCodes(gSel).slice(0,40)):
     tab==="pick"?(lb?(lb[LBV]||lb.all).slice(0,40).map(x=>x.c):[]):
@@ -1599,41 +1601,53 @@ async function refreshRT(){
     tab==="suggest"?(()=>{const L=sugList();return (L[SGV]||L.s).slice(0,40).map(z=>z[0].c)})():
     groups[0].codes.slice(0,8).concat(lb?lb.sig.slice(0,5).map(x=>x.c):[]);
   const all=codes.concat(ovKind==="stock"?[ovArg]:[],alerts.filter(a=>a.on).map(a=>a.c),Object.keys(holds));
+  return [...new Set(all)];
+}
+async function refreshRT(){
+  const all=rtCodes(),sig=all.join();
+  if(rtBusy&&Date.now()-rtBusyAt<12000){if(sig!==rtSig)rtAgain=true;return}
+  rtBusy=true;rtAgain=false;rtSig=sig;rtBusyAt=Date.now();
   try{await loadRT(all)}catch(e){await sleep(1500);try{await loadRT(all)}catch(e2){mark("rt",false,e2&&e2.message)}}
   rtBusy=false;rerender();
+  if(rtAgain)refreshRT();   // 等待期間要看的股票變了（例如推薦名單剛到），馬上補抓
 }
-async function refreshIntl(){await Promise.all([loadUS(),loadFutures()]);if(!ovKind&&(tab==="intl"||tab==="suggest"||tab==="market"||tab==="watch"))rerender()}
+// 建議買進、自選只需要台指近一筆；美股和其他期貨在行情頁才抓
+async function refreshIntl(){const full=tab==="intl"||tab==="market";await Promise.all([full?loadUS():null,loadFutures(!full)]);if(!ovKind&&(tab==="intl"||tab==="suggest"||tab==="market"||tab==="watch"))rerender()}
 function schedule(){clearInterval(timer);timer=setInterval(()=>{
   if(document.hidden||!S.auto)return;
   if(tab==="intl"){if(isNightOpen()||isTrading()||iSel.startsWith("us"))refreshIntl();return}
   if(!isTrading()&&!(idx.tse&&!idx.tse.stale)&&(tab==="suggest"||tab==="watch"||tab==="market")&&Date.now()-(window._idxTry||0)>60000){window._idxTry=Date.now();refreshRT()}
   if(isTrading()&&(tab==="watch"||tab==="home"||tab==="market"||tab==="pick"||tab==="suggest"||tab==="rise"||tab==="ai"||ovKind==="stock"||alerts.some(a=>a.on)))refreshRT();
-  if(tab==="suggest"&&isNightOpen())loadFutures().then(()=>{if(tab==="suggest"&&!ovKind)rerender()});
+  if(tab==="suggest"&&(isNightOpen()||isTrading()))loadFutures(true).then(()=>{if(tab==="suggest"&&!ovKind)rerender()});
 },S.int*1000)}
+/* 載入順序：手機裡有的先顯示（就算過期），主畫面優先，其他頁面用到才下載 */
+const LD={ai:loadAI,gran:loadGran,fund:loadFund,brk:loadBrk,daily:loadDaily,info:loadInfo,news:loadNews,mops:loadMops,flows:loadFlows,insti:loadInsti,marginS:loadMarginS};
+const HAS={ai:()=>aiD,gran:()=>granD,fund:()=>fund.date,brk:()=>brkD,daily:()=>daily.rows,info:()=>info.rows,news:()=>news.length,mops:()=>mops.length,flows:()=>flows,insti:()=>insti.m,marginS:()=>Object.keys(marginS).length};
+const PUT={ai:v=>aiD=v,gran:v=>granD=v,fund:v=>fund=v,brk:v=>brkD=v,daily:v=>daily=v,info:v=>info=v,news:v=>news=v,mops:v=>mops=v,flows:v=>flows=v,insti:v=>insti=v,marginS:v=>marginS=v};
+const TABN={suggest:["ai","gran"],ai:["ai"],rise:["brk"],watch:["daily"],market:["daily","info","flows"]};
+const OVN={stock:["fund","gran","insti","marginS","info","daily","news","mops"],search:["daily","info"],ind:["info","daily"],indlist:["info","daily"],newlist:["info","daily"],otchist:["info"],news:["news"],mops:["mops","info"],gran:["gran"],alerts:["daily"],status:Object.keys(LD)};
+const ldAt={},ldRun={};
+function hydrate(k){if(HAS[k]())return;const c=store.get("c_"+k,null);if(c&&c.v)try{PUT[k](c.v)}catch(e){}}
+function redraw(){if(ovKind&&ovKind!=="stock"){if(OVN[ovKind])keepScroll(renderOv)}else rerender()}
+function need(keys,force){
+  return Promise.allSettled((keys||[]).map(k=>{
+    hydrate(k);
+    if(ldRun[k])return ldRun[k];
+    if(!force&&ldAt[k]&&Date.now()-ldAt[k]<3e5&&HAS[k]())return null;
+    const go1=async()=>{if(k==="flows"||k==="insti"){if(!daily.rows)need(["daily"]);await dailyAny()}await LD[k](force)};   // 這兩項要先知道最近交易日
+    return ldRun[k]=go1().finally(()=>{ldAt[k]=Date.now();delete ldRun[k];redraw()});
+  }))}
+let idleT=null;
 async function boot(force){
-  // 先連即時報價和期貨（畫面最需要的），大型資料稍後再下載，避免搶頻寬
-  const quick=Promise.allSettled([refreshRT(),refreshIntl()]);
-  await Promise.race([quick,sleep(2500)]);
-  await Promise.allSettled([
-    quick,
-    loadDaily(force).then(rerender),
-    loadInfo(force).then(rerender),
-    loadNews(force),
-    loadMops(force),
-    loadFund(force).then(rerender),
-    loadBT(force).then(rerender),
-    loadBrk(force).then(()=>{if(tab==="rise")refreshRT();rerender()}),
-    loadGran(force).then(()=>{if(ovKind==="gran"||ovKind==="stock")renderOv()}),
-    loadAI(force).then(()=>{if(tab==="ai"||tab==="suggest")refreshRT();rerender()}),
-    loadLowbase(force).then(()=>{if(tab==="pick"||tab==="home"||tab==="suggest"||tab==="rise")refreshRT();if(ovKind==="lowbase")renderOv();else rerender()}),
-    dailyAny().then(()=>Promise.all([loadFlows(force),loadInsti(force)])).then(rerender)
-  ]);
+  const main=need(["ai"],force).then(()=>Promise.all([refreshRT(),aiD&&aiD.m20===undefined?need(["fund"]):null]));
+  clearTimeout(idleT);idleT=setTimeout(()=>need(["fund","daily"]),4000);   // 主畫面好了之後，閒置時先備好個股頁常用的
+  await Promise.allSettled([main,refreshRT(),refreshIntl(),need((TABN[tab]||[]).filter(k=>k!=="ai"),force),ovKind?need(OVN[ovKind],force):null]);
   rerender();
 }
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)boot(false)});
 // 清理舊版留在手機裡的逐月 K 線快取（現在改用 K 線檔），只留最近 120 筆
 try{const ks=[];for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(/^h_/.test(k))ks.push(k)}if(ks.length>120){ks.sort((a,b)=>a.slice(-6).localeCompare(b.slice(-6)));ks.slice(0,ks.length-120).forEach(k=>localStorage.removeItem(k))}}catch(e){}
-applyS();render();boot(false);schedule();getMyVer().then(()=>{if(tab==="more")render()});setTimeout(()=>checkUpdate(false),2500);
+applyS();["ai","gran"].forEach(hydrate);render();boot(false);schedule();getMyVer().then(()=>{if(tab==="more")render()});setTimeout(()=>checkUpdate(false),2500);
 /* ===== 介面自動更新（由 index.html 載入器負責下載） ===== */
 window.__appOK=true;store.del("ota_booting");
 // 新介面下載好後自動套用：在首頁沒打字時馬上換；否則等下次切回 App 時換

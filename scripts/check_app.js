@@ -66,6 +66,11 @@ function rec(name, ok, detail = "") { steps.push({ name, ok, detail }); console.
   await p.goto("http://localhost:8799/app.html"); await wait(12000);
 
   await step("首頁", async () => {
+    // 連線速度：重新打開，量主畫面多久出現
+    const t0 = Date.now(); await p.reload({ waitUntil: "commit" }); await p.waitForSelector(".lc.sg", { timeout: 20000 }); const warm = Date.now() - t0;
+    await p.evaluate(() => { for (const k of Object.keys(localStorage)) if (/^(c_|rtSnap|kf_)/.test(k)) localStorage.removeItem(k); });
+    const t1 = Date.now(); await p.reload({ waitUntil: "commit" }); await p.waitForSelector(".lc.sg", { timeout: 20000 }); const cold = Date.now() - t1;
+    rec("速度：推薦名單出現", warm < 1500 && cold < 5000, `再次打開 ${warm} 毫秒，第一次打開 ${cold} 毫秒`); await wait(6000);
     rec("打開就是建議買進", (await p.evaluate(() => tab)) === "suggest", "");
     const m = await p.$$eval(".mstrip b", e => e.map(x => x.innerText));
     rec("首頁：加權指／櫃買指／台指近", m.filter(x => x !== "—").length === 3, m.join("、"));
@@ -195,7 +200,7 @@ function rec(name, ok, detail = "") { steps.push({ name, ok, detail }); console.
   });
 
   await step("資料狀態", async () => {
-    await p.click(".mgrid [data-tile=status]"); await wait(600);
+    await p.click(".mgrid [data-tile=status]"); await wait(25000);   // 打開這頁才會檢查全部來源
     const rows = await p.$$eval("#ovBody .li", e => e.map(x => x.innerText.replace(/\s+/g, " ")));
     for (const r of rows) rec("資料來源：" + r.replace(/[✅⚠️].*$/u, "").trim(), /✅/.test(r), r.replace(/^.*?([✅⚠️])/u, "$1"));
     await shot("資料狀態"); await back();
