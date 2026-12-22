@@ -10,7 +10,7 @@ import json, os, time, datetime as dt
 
 TW = dt.timezone(dt.timedelta(hours=8))
 H = 20  # 看之後幾個交易日
-VER = 31  # 回測程式版本；改版時自動重跑
+VER = 32  # 回測程式版本；改版時自動重跑
 
 
 def frames(series, dates):
@@ -640,6 +640,7 @@ def CRASH_RULE(ys, dd):
 CRASH_DD = None
 
 
+FIX_PLAN = (1.5, 0)          # 建議買進的停損（ATR 倍數）與目標（0＝不設）
 SKIP_F5, SKIP_D60 = 8, -12   # 建議買進的排除條件：外資 5 日買超占成交量超過 8%、離季線不到 12%
 
 
@@ -1141,15 +1142,10 @@ def plan_backtest(O, Hh, L, C, V, si, sj, ss, dates, breadth, skip=None):
             if best is None or key > best[0]:
                 best = (key, ks, kt)
     _, ks, kt = best or (0, 2.5, 4.0)   # 沒有任何可進場的日子時用預設值
-    # 穩定機制：各組合常常差不到 0.1，新資料一進來就換參數會讓停損價大幅跳動。
-    # 新的組合要比目前使用的明顯好（綜合分數多 0.2 以上）才換。
-    if PREV_PLAN and best:
-        pk = next((g for g in grid if g[0] == PREV_PLAN[0] and g[1] == PREV_PLAN[1]), None)
-        if pk:
-            pkey = pk[2]["avg"] + 0.5 * pk[2]["worst"]
-            if best[0] - pkey < 0.2:
-                ks, kt = PREV_PLAN
-                print(f"  停損／目標沿用 {ks}／{kt}（最佳 {best[1]}／{best[2]} 只多 {best[0] - pkey:.2f}）", flush=True)
+    # 停損／目標固定，不再每次重算就自動換：較寬的停損每筆平均略高，但賠錢時賠更多、資金回檔更深，
+    # 而 App 依停損距離算張數，同樣風險下反而賺得少。上面的比較表只留作參考。
+    print(f"  停損／目標固定 {FIX_PLAN[0]}／{FIX_PLAN[1]}（每筆平均最高的是 {ks}／{kt}，不採用）", flush=True)
+    ks, kt = FIX_PLAN
     out = {"ks": ks, "kt": kt, "hold": HOLD, "cost": COST * 100, "liq": LIQ, "grid": grid, "tiers": {}, "years": [], "states": []}
 
     def episodes(days_idx):
