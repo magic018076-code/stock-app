@@ -113,13 +113,45 @@ def save_hist(h):
         json.dump(h, f, ensure_ascii=False, separators=(",", ":"))
 
 
+# 週六補班的交易日（已和證交所官方交易日曆逐月核對，2006/12 起共 22 天；2019 年起週六補班不再開市）
+SAT = set("""2007-03-03 2007-04-14 2007-06-23 2007-09-29 2009-01-10 2009-01-17 2009-06-06 2010-02-06 2012-02-04 2012-03-03 2012-12-22
+2013-02-23 2013-09-14 2014-12-27 2016-01-30 2016-06-04 2016-09-10 2017-02-18 2017-06-03 2017-09-30 2018-03-31 2018-12-22""".split())
+
+
+def settled(k, now=None):
+    """這一天的行情是否已定案：當天 21:30 以後（盤後定價、鉅額交易都已計入成交量）"""
+    now = now or dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).replace(tzinfo=None)
+    return now >= dt.datetime.fromisoformat(k) + dt.timedelta(hours=21, minutes=30)
+
+
+def recheck(h):
+    """太早抓的日子成交量會偏少，定案後重抓一次（最近 40 天內、還沒確認過的）"""
+    final = set(h.get("final", []))
+    lo = (today - dt.timedelta(days=40)).isoformat()
+    todo = [k for k in sorted(h["days"], reverse=True) if k >= lo and k not in final and settled(k)]
+    n = 0
+    for k in todo:
+        d = dt.date.fromisoformat(k)
+        a = fetch_twse(d); time.sleep(SLEEP)
+        b = fetch_tpex(d); time.sleep(SLEEP)
+        if not a or not b:
+            print(" ", k, "定案重抓失敗，保留原資料，下次再試", flush=True)
+            continue
+        new = {**a, **b}
+        n += sum(1 for c, v in new.items() if h["days"][k].get(c, [0] * 7)[2:] != v[2:])
+        h["days"][k] = {**h["days"][k], **new}
+        final.add(k)
+    h["final"] = sorted(k for k in final if k >= lo)
+    print(f"定案核對：{len(todo)} 天，更新 {n} 筆", flush=True)
+
+
 def update(h):
     closed = set(h["closed"])
     want = []
     for i in range(DAYS_BACK):
         d = today - dt.timedelta(days=i)
         k = d.isoformat()
-        if d.weekday() >= 5 or k in closed or k in h["days"]:
+        if (d.weekday() >= 5 and k not in SAT) or k in closed or k in h["days"]:
             continue
         want.append(d)
     print(f"需要補 {len(want)} 天", flush=True)
@@ -150,9 +182,12 @@ def update(h):
             print(" ", k, "只有", "上市" if a else "上櫃", "有資料（舊資料缺漏，先用單一市場）", flush=True)
         a.update(b)
         h["days"][k] = a
+        if settled(k):
+            h.setdefault("final", []).append(k)
         print(" ", k, len(a), "檔", flush=True)
         if fetched % 400 == 0:
             h["closed"] = sorted(closed); save_hist(h)
+    recheck(h)
     etf_backfill(h)
     # 只保留需要的期間
     cut = (today - dt.timedelta(days=DAYS_BACK + 10)).isoformat()

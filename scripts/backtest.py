@@ -10,7 +10,7 @@ import json, os, time, datetime as dt
 
 TW = dt.timezone(dt.timedelta(hours=8))
 H = 20  # 看之後幾個交易日
-VER = 28  # 回測程式版本；改版時自動重跑
+VER = 29  # 回測程式版本；改版時自動重跑
 
 
 def frames(series, dates):
@@ -382,7 +382,7 @@ def run(series, dates):
                 wf.append([Y, r["test_base"], r["test_top"], r["test_top5"]])
                 print(f"  逐年檢驗 {Y}：全部 上漲 {r['test_base'].get('win')}% 平均 {r['test_base'].get('avg')}%｜前 10% 上漲 {r['test_top'].get('win')}% 平均 {r['test_top'].get('avg')}%", flush=True)
         # 實際使用的模型：用全部已知結果的資料學習
-        model = fit_model(F, fwd, fmx, U, dates, split=dates[-H - 1], quiet=True)
+        model = fit_model(F, fwd, fmx, U, dates, split=dates[-1], quiet=True)   # fit_model 會自動往前留 H 天，標籤都已完整
         if pool_pr:
             P, Yr, Mx = np.concatenate(pool_pr), np.concatenate(pool_y), np.concatenate(pool_mx)
             st = lambda sel: _st(Yr, Mx, sel)
@@ -564,7 +564,8 @@ def fit_model(F, fwd, fmx, U, dates, split="2023-01-01", end=None, quiet=False):
     mask = U.values
     di = np.array(dates)
     rows = np.where(mask)
-    tr = di[rows[0]] < split
+    # 學習資料截止在檢驗開始前 H 天：標籤是「之後 20 天報酬」，不留間隔會偷看到檢驗期間的價格
+    tr = rows[0] < int(np.searchsorted(di, split)) - H
     y = fwd.values[mask]
     ymx = fmx.values[mask]
     ok = ~np.isnan(y)
@@ -603,7 +604,7 @@ def fit_model(F, fwd, fmx, U, dates, split="2023-01-01", end=None, quiet=False):
         feats.append({"k": k, "name": FEAT_NAME.get(k, k), "e": edges, "p": pts})
     q = np.quantile(score[tr & ok], np.linspace(0, 1, 101)).round(4).tolist()
     pr = np.searchsorted(q, score, side="right") - 1          # 分數→百分位（0～100）
-    te = (~tr) & ok & ((di[rows[0]] < end) if end else True)
+    te = (di[rows[0]] >= split) & ok & ((di[rows[0]] < end) if end else True)
     st = lambda sel: _st(y, ymx, sel)
     dec = []
     for lo in range(0, 100, 10):
@@ -619,6 +620,7 @@ def fit_model(F, fwd, fmx, U, dates, split="2023-01-01", end=None, quiet=False):
 
 
 CORE = None        # 0050 還原收盤價（對齊交易日），run() 設定；給「閒錢放 0050」的資金模擬用
+SLIP = 0.005       # 資金配置模擬：每筆推薦股多扣 0.5% 滑價（開盤買、急跌時停損都買賣不到剛好的價）
 ETF_COST = 0.00385 # 0050 買賣一輪：手續費 0.1425%×2 ＋ ETF 證交稅 0.1%
 PREV_PLAN = None   # 上一次使用的停損／目標倍數（maybe_run 設定）
 COST = 0.00585   # 買賣手續費 0.1425%×2 ＋ 證交稅 0.3%
@@ -1166,14 +1168,16 @@ def plan_backtest(O, Hh, L, C, V, si, sj, ss, dates, breadth):
 
 
 def core_series(series, dates):
-    """0050 還原收盤價，對齊交易日（沒有的日子用前一天）"""
+    """0050 還原（開盤價, 收盤價），對齊交易日（沒有的日子用前一天收盤）"""
     import numpy as np
-    m = {r[0]: r[6] for r in series.get("0050") or []}
-    out, last = [], np.nan
+    m = {r[0]: r for r in series.get("0050") or []}
+    o, c, last = [], [], np.nan
     for d in dates:
-        last = m.get(d) or last
-        out.append(last)
-    return np.array(out, float)
+        r = m.get(d)
+        o.append(r[3] if r and r[3] else last)
+        last = r[6] if r and r[6] else last
+        c.append(last)
+    return np.array(o, float), np.array(c, float)
 
 
 def curve_stats(eq, dates, d0):
@@ -1190,27 +1194,27 @@ def curve_stats(eq, dates, d0):
             "mdd": round(float((eq / peak - 1).min() * 100), 1), "years": ys, "from": dates[d0]}
 
 
-def portfolio_sim(trades, Cv, dates, M=10, idle=None, frac=1.0):
+def portfolio_sim(trades, Cv, dates, M=10, idle=None, frac=1.0, slip=0.0):
     """用一筆資金照計畫操作：最多同時 M 檔、每檔投入當時資金的 1/M、每天依排名先買。回傳資金曲線統計。
     trades: [(進場日索引, 出場日索引, 淨報酬, 股票欄, 排名, 進場價)]
-    idle：閒置資金放的標的收盤價（例如 0050），換進換出各扣一半 ETF_COST；frac：推薦股最多佔總資金多少"""
+    idle：閒置資金放的標的 (開盤價, 收盤價)，例如 0050，換進換出各扣一半 ETF_COST。時間順序：
+      昨收→今開 還抱著 0050；開盤賣 0050 換推薦股，留下的才吃到今天開盤→收盤；出場的錢隔天開盤才買回 0050
+    frac：推薦股最多佔總資金多少；slip：每筆推薦股多扣的滑價"""
     import numpy as np
     by_day = {}
     for t in trades:
         by_day.setdefault(t[0], []).append(t)
     d0 = min(by_day) if by_day else 0
-    cash, pos, eq, taken, expo = 1.0, [], [], 0, 0
+    cash, wait, pos, eq, taken, expo = 1.0, 0.0, [], [], 0, 0
     sw = ETF_COST / 2 if idle is not None else 0.0
+    g = lambda x, y: y / x if x == x and y == y and x > 0 else 1.0
     for t in range(d0, len(dates)):
-        if idle is not None and t > d0 and idle[t - 1] == idle[t - 1] and idle[t] == idle[t]:
-            cash *= idle[t] / idle[t - 1]
-        val = 0.0
-        for p_ in pos:
-            c = Cv[t, p_["j"]]
-            if c == c:
-                p_["v"] = p_["alloc"] * c / p_["epx"]
-            val += p_["v"]
-        equity = cash + val
+        if idle is not None and t > d0:
+            cash = cash * g(idle[1][t - 1], idle[0][t]) + wait * (1 - sw)
+        else:
+            cash += wait
+        wait = 0.0
+        equity = cash + sum(p_["v"] for p_ in pos)          # 開盤時的資金（持股用昨天收盤估）
         held = {p_["j"] for p_ in pos}
         for tr_ in sorted(by_day.get(t, []), key=lambda x: x[4]):
             if len(pos) >= M:
@@ -1219,13 +1223,18 @@ def portfolio_sim(trades, Cv, dates, M=10, idle=None, frac=1.0):
             if tr_[3] in held or cash < alloc * 0.999:
                 continue
             cash -= alloc * (1 + sw)
-            pos.append({"j": tr_[3], "alloc": alloc, "epx": tr_[5], "exit": tr_[1], "ret": tr_[2], "v": alloc})
+            pos.append({"j": tr_[3], "alloc": alloc, "epx": tr_[5], "exit": tr_[1], "ret": tr_[2] - slip, "v": alloc})
             held.add(tr_[3]); taken += 1
+        if idle is not None:
+            cash *= g(idle[0][t], idle[1][t])
         for p_ in [x for x in pos if x["exit"] <= t]:
-            cash += p_["alloc"] * (1 + p_["ret"]) * (1 - sw)
+            wait += p_["alloc"] * (1 + p_["ret"])
             pos.remove(p_)
-        val = sum(p_["v"] for p_ in pos)
-        eq.append(cash + val)
+        for p_ in pos:
+            c = Cv[t, p_["j"]]
+            if c == c:
+                p_["v"] = p_["alloc"] * c / p_["epx"]
+        eq.append(cash + wait + sum(p_["v"] for p_ in pos))
         expo += 1 if pos else 0
     eq = np.array(eq)
     if not len(eq):
@@ -1348,13 +1357,14 @@ def plan_validate(sim, summ, X):
                 print(f"  強化4 資金模擬｜{name}・最多 {M} 檔：{r['n']} 筆｜10 年變 {r['final']} 倍 年化 {r['cagr']}% 最大回檔 {r['mdd']}% 持股天數 {r['expo']}%｜各年 {r['years']}", flush=True)
     # 5. 資金配置：沒訊號時閒錢放 0050，有訊號換成推薦股；和 0050 買進持有比較
     try:
-        if CORE is not None and np.isfinite(CORE).any():
+        if CORE is not None and np.isfinite(CORE[1]).any():
             T = trades(isin(["green2", "green", "rebound"]))
             for key, fr in (("core/10", 1.0), ("corehalf/10", 0.5)):
-                out["port"][key] = portfolio_sim(T, Cv, dates, 10, CORE, fr)
+                out["port"][key] = portfolio_sim(T, Cv, dates, 10, CORE, fr, SLIP)
             d0 = min(t[0] for t in T)
-            out["port"]["0050"] = curve_stats(CORE[d0:] / CORE[d0], dates, d0)
-            for key in ("rec/10", "core/10", "corehalf/10", "0050"):
+            out["port"]["recslip/10"] = portfolio_sim(T, Cv, dates, 10, None, 1.0, SLIP)
+            out["port"]["0050"] = curve_stats(CORE[1][d0:] / CORE[1][d0], dates, d0)
+            for key in ("recslip/10", "core/10", "corehalf/10", "0050"):
                 r = out["port"][key]
                 print(f"  強化5 資金配置｜{key}：{r['final']} 倍 年化 {r['cagr']}% 最大回檔 {r['mdd']}%｜各年 {r['years']}", flush=True)
     except Exception as e:
