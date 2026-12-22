@@ -425,6 +425,21 @@ def agg(bars, key):
     return out
 
 
+def write_daily(h, series):
+    """全市場最後一天收盤（App 一打開先用這份，證交所／櫃買中心的官方資料到了再更新）。
+    格式和 App 的 daily.rows 相同：[名稱, 市場, 收, 漲跌, 開, 高, 低, 量(張), 成交金額(估計)]"""
+    last, rows = max(h["days"]), {}
+    for c, v in h["days"][last].items():
+        nm, mk, o, hi, lo, cl, vol = v
+        if not cl or cl <= 0:
+            continue
+        rs = series.get(c) or []
+        ch = round(cl - cl * rs[-2][6] / rs[-1][6], 2) if len(rs) > 1 and rs[-1][0] == last and rs[-1][6] else 0   # 用還原價算，除權息日才對
+        rows[c] = [nm, "上市" if mk == "L" else "上櫃", cl, ch, o, hi, lo, vol, round((o + hi + lo + cl) / 4 * vol * 1000)]
+    json.dump({"date": last, "rows": rows}, open("out/daily.json", "w", encoding="utf-8"), ensure_ascii=False, separators=(",", ":"))
+    print(f"收盤檔：{last} {len(rows)} 檔", flush=True)
+
+
 def write_kfiles(h, rv=None, fi=None, series=None):
     """每檔股票輸出一個 K 線檔（日 K 最近 500 天、週 K 最近 156 週、月 K 最近 120 個月），App 一次下載就能畫圖"""
     dates = sorted(h["days"])
@@ -512,6 +527,7 @@ def main():
         print("回測／數據評分失敗（不影響其他資料）", e, flush=True)
     with open(OUT, "w", encoding="utf-8") as f:
         json.dump(res, f, ensure_ascii=False, separators=(",", ":"))
+    write_daily(h, series)
     write_kfiles(h, rvh, fi, series)
     print(f"完成：{res['date']}，共 {res['days']} 個交易日，{len(res['items'])} 檔", flush=True)
 
