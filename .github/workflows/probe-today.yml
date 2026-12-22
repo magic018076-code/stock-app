@@ -3,37 +3,30 @@ on: workflow_dispatch
 jobs:
   p:
     runs-on: ubuntu-latest
+    strategy:
+      matrix: { part: [0, 1, 2, 3] }
+      max-parallel: 4
     steps:
-      - run: |
+      - env: { PART: "${{ matrix.part }}" }
+        run: |
           python3 - <<'PY'
-          import urllib.request,json,time,random
-          UA={"User-Agent":"Mozilla/5.0 Chrome/130"}
+          import urllib.request,json,time,os
+          P=int(os.environ["PART"])
           def g(u):
-              for i in range(3):
-                  try: return json.loads(urllib.request.urlopen(urllib.request.Request(u,headers=UA),timeout=40).read())
-                  except Exception as e: err=e; time.sleep(4)
-              print("ERR",u[-60:],err)
-          random.seed(7)
-          codes=["2330","2317","1301","2603","2412","0050","2382","1216","2002","2891"]
-          months=["20090301","20121001","20160601","20200301","20240801","20261201"]
-          tot=bad=0
-          for c in codes:
-              for m in random.sample(months,3)+["20261201"]:
-                  j=g(f"https://www.twse.com.tw/rwd/zh/afterTrading/STOCK_DAY?date={m}&stockNo={c}&response=json"); time.sleep(3)
-                  if not j or j.get("stat")!="OK": print("SKIP",c,m); continue
-                  off={}
+              for i in range(4):
+                  try: return json.loads(urllib.request.urlopen(urllib.request.Request(u,headers={"User-Agent":"Mozilla/5.0 Chrome/130"}),timeout=40).read())
+                  except Exception as e: err=e; time.sleep(5)
+              print("ERR",u[-70:],err)
+          if P==0:
+              for c in ("2330","2891"):
+                  j=g(f"https://www.twse.com.tw/rwd/zh/afterTrading/STOCK_DAY?date=20261201&stockNo={c}&response=json"); time.sleep(3)
+                  k={r[0]:r for r in g(f"https://raw.githubusercontent.com/magic018076-code/stock-app/data/kd/{c}/2026.json")}
                   for r in j["data"]:
-                      y,mo,d=r[0].split("/"); 
-                      try: off[int(y)*10000+19110000+int(mo)*100+int(d)]=[float(r[k].replace(",","")) for k in (3,4,5,6)]+[round(int(r[1].replace(",",""))/1000)]
-                      except ValueError: pass
-                  k=g(f"https://raw.githubusercontent.com/magic018076-code/stock-app/data/kd/{c}/{m[:4]}.json")
-                  my={r[0]:r[1:] for r in k if str(r[0])[:6]==m[:6]}
-                  miss=[d for d in off if d not in my]; ex=[d for d in my if d not in off]
-                  f=[my[d][3]/off[d][3] for d in sorted(off) if d in my]
-                  # 同一天 開高低收 用同一個還原係數、量一致
-                  b=[d for d in off if d in my and (any(abs(my[d][i]/off[d][i]/(my[d][3]/off[d][3])-1)>.004 for i in range(3)) or abs(my[d][4]-off[d][4])>max(2,off[d][4]*.002))]
-                  steps=sum(1 for x,y in zip(f,f[1:]) if abs(y/x-1)>.004)
-                  tot+=len(off); bad+=len(b)+len(miss)+len(ex)
-                  print("Q",c,m,"天",len(off),"缺",miss,"多",ex,"不符",b[:4],"係數",round(f[0],4),"→",round(f[-1],4),"變動次數",steps)
-          print("Q 合計",tot,"天 不符",bad)
+                      d=20260000+int(r[0].split("/")[1])*100+int(r[0].split("/")[2])
+                      print("V",c,d,"官方量",int(r[1].replace(",",""))//1000,"App",k[d][5],"收",r[6],k[d][4])
+          ym=[(y,m) for y in range(2006,2027) for m in range(1,13) if (2006,12)<=(y,m)<=(2026,12)]
+          for y,m in ym[P::4]:
+              j=g(f"https://www.twse.com.tw/rwd/zh/afterTrading/FMTQIK?date={y}{m:02d}01&response=json"); time.sleep(3)
+              if j and j.get("stat")=="OK": print("D",*[str(int(r[0].split('/')[0])+1911)+r[0].split('/')[1]+r[0].split('/')[2] for r in j["data"]])
+              else: print("NO",y,m)
           PY
