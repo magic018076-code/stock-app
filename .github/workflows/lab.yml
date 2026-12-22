@@ -1,0 +1,13 @@
+name: lab
+on: workflow_dispatch
+jobs:
+  l:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with: { path: cache, key: lab-none, restore-keys: lowbase-hist- }
+      - run: pip install --quiet pandas numpy && python3 lab/lab.py
+      - uses: actions/upload-artifact@v4
+        with: { name: lab, path: lab_out.npz, retention-days: 3 }
