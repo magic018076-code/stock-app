@@ -1,0 +1,11 @@
+name: lab
+on: workflow_dispatch
+jobs:
+  l:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with: { path: cache, key: lab-none, restore-keys: lowbase-hist- }
+      - run: python3 lab/audit.py
