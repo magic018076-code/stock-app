@@ -289,7 +289,7 @@ function openUrl(u){try{if(window.Capacitor&&Capacitor.Plugins.Browser){Capacito
 const IND={"01":"水泥","02":"食品","03":"塑膠","04":"紡織纖維","05":"電機機械","06":"電器電纜","08":"玻璃陶瓷","09":"造紙","10":"鋼鐵","11":"橡膠","12":"汽車","14":"建材營造","15":"航運","16":"觀光餐旅","17":"金融保險","18":"貿易百貨","19":"綜合","20":"其他","21":"化學","22":"生技醫療","23":"油電燃氣","24":"半導體","25":"電腦及週邊","26":"光電","27":"通信網路","28":"電子零組件","29":"電子通路","30":"資訊服務","31":"其他電子","32":"文化創意","33":"農業科技","34":"電子商務","35":"綠能環保","36":"數位雲端","37":"運動休閒","38":"居家生活","80":"管理股票","91":"存託憑證"};
 const indName=v=>{v=String(v??"").trim();if(!v)return"";return IND[v.padStart(2,"0")]||v};
 
-const UI_V=67; // 介面版本，要和 ota.json 一致
+const UI_V=68; // 介面版本，要和 ota.json 一致
 /* ===== 狀態 ===== */
 let S=Object.assign({swap:false,auto:true,int:10,fs:"m"},store.get("settings",{}));
 if(S.int===20&&!S.intSet)S.int=10; // 舊預設 20 秒改成 10 秒（使用者自己選過的不動）
@@ -326,6 +326,9 @@ async function cached0(key,maxAgeH,loader,force){
 // 兩個市場各自先到先顯示；還沒到的那邊沿用手上舊資料或雲端每天產生的收盤檔，不互相拖累
 const okCode=x=>/^\d{4}$/.test(x)||/^00\d{2,4}[A-Z]?$/.test(x);
 const mktRows=(rows,m)=>{const o={};for(const c in rows||{})if(rows[c][1]===m)o[c]=rows[c];return o};
+const cloud=(name,ms)=>getJSON(LB_URL.replace("lowbase",name)+"?t="+Math.floor(Date.now()/600000),ms||8000);
+// 現在「應該已經公布」的最近交易日（平日過了 hhmm 算今天，否則前一個平日；國定假日會多問一次官方，沒有關係）
+function dueDay(hhmm){const n=new Date(Date.now()+8*3600e3),h=n.getUTCHours()*100+n.getUTCMinutes();let k=n.getUTCDay()%6&&h>=hhmm?0:1;for(;;k++){const x=new Date(n-k*864e5);if(x.getUTCDay()%6)return x.toISOString().slice(0,10)}}
 const cloudDaily=()=>getJSON(LB_URL.replace("lowbase.json","daily.json")+"?t="+Math.floor(Date.now()/600000),12000).then(j=>{if(!j.rows)throw new Error("bad");return j});
 let dailyRun=null;
 // 同時呼叫多次只抓一次
@@ -334,9 +337,11 @@ function loadDaily(force){return dailyRun||(dailyRun=loadDaily0(force).finally((
 async function dailyAny(){for(let i=0;i<25&&!(daily&&daily.rows&&Object.keys(daily.rows).length);i++)await sleep(200)}
 async function loadDaily0(force){
   const base=cloudDaily().catch(()=>null),had=daily&&daily.rows?daily:{rows:{}};
-  let done=false;
+  let done=false;const due=dueDay(1430),cd=store.get("c_daily",null);
+  if(cd&&cd.v&&(cd.v.date||"")<due)force=true;   // 手上的已經不是最新交易日：不等 4 小時快取到期
   base.then(j=>{if(j&&!done&&(!daily||!daily.rows||!Object.keys(daily.rows).length||j.date>(daily.date||""))){daily={...j,partial:true};redraw()}});
   daily=await cached("daily",4,async()=>{
+    const cj=await Promise.race([base,sleep(3000)]);if(cj&&cj.date>=due)return cj;   // 雲端已是最新一天，不用再下載兩個官方大檔
     const L=getJSON("https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL",40000).then(v=>{
       const out={};let date="";for(const r of v){const c=String(r.Code).trim();if(!okCode(c))continue;date=r.Date||date;out[c]=[r.Name.trim(),"上市",num(r.ClosingPrice),num(r.Change),num(r.OpeningPrice),num(r.HighestPrice),num(r.LowestPrice),num(r.TradeVolume)/1000,num(r.TradeValue)]}
       if(!Object.keys(out).length)throw new Error("無資料");return {date:rocDate(date),rows:out}});
@@ -369,6 +374,7 @@ async function loadInfo(force){
   const had=info&&info.rows?info:{rows:{}},keep=m=>{const o={};for(const c in had.rows)if(had.rows[c][0]===m)o[c]=had.rows[c];return o};
   let done=false;
   info=await cached("info",20,async()=>{
+    try{const j=await cloud("info");if(j.nl&&j.no){for(const c in j.rows){const r=j.rows[c];r[1]=indName(r[1]);r[2]=rocDate(r[2]);if(r[5]===null)r[5]=NaN}return j}}catch(e){}
     const L=getJSON("https://openapi.twse.com.tw/v1/opendata/t187ap03_L",40000).then(v=>{const out={};for(const r of v){const c=String(r["公司代號"]).trim();out[c]=["上市",indName(r["產業別"]),rocDate(r["上市日期"]),r["公司名稱"],r["董事長"],num(r["實收資本額"]),(r["網址"]||"").trim(),r["公司簡稱"]]}if(!Object.keys(out).length)throw new Error("無資料");return out});
     const O=getJSON("https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap03_O",40000).then(v=>{const out={};for(const r of v){const c=String(r.SecuritiesCompanyCode).trim();out[c]=["上櫃",indName(r.SecuritiesIndustryCode),rocDate(r.DateOfListing),r.CompanyName,r.Chairman,num(r["Paidin.Capital.NTDollars"]),(r.WebAddress||"").trim(),r.CompanyAbbreviation]}if(!Object.keys(out).length)throw new Error("無資料");return out});
     L.then(x=>{if(!done){info={rows:{...keep("上櫃"),...x},nl:Object.keys(x).length,no:had.no??null};rerender()}}).catch(()=>{});
@@ -412,7 +418,8 @@ async function loadRT(codes){
   const batches=[["tse_t00.tw","otc_o00.tw"]];for(let i=0;i<keys.length;i+=40)batches.push(keys.slice(i,i+40));
   // 所有批次同時送出，不再一批等一批
   const t0=performance.now();
-  const res=await Promise.allSettled(batches.map(b=>getJSON("https://mis.twse.com.tw/stock/api/getStockInfo.jsp?json=1&delay=0&ex_ch="+encodeURIComponent(b.join("|"))+"&_="+Date.now(),10000)));
+  const one=(b,ms)=>getJSON("https://mis.twse.com.tw/stock/api/getStockInfo.jsp?json=1&delay=0&ex_ch="+encodeURIComponent(b.join("|"))+"&_="+Date.now(),ms);
+  const res=await Promise.allSettled(batches.map(b=>one(b,5000).catch(()=>one(b,6000))));   // 單一批失敗馬上補抓一次，不用等下一輪
   if(!res.some(r=>r.status==="fulfilled")){const r0=res.find(r=>r.status==="rejected");throw new Error("證交所即時報價連線失敗："+(r0&&r0.reason&&r0.reason.message||""))}
   let exNew=false;
   for(const rr of res){if(rr.status!=="fulfilled")continue;const j=rr.value;
@@ -452,12 +459,13 @@ async function loadFutures(lite){
   if(out.day.length||out.night.length){fut=out;mark("fut",true)}else mark("fut",false);
 }
 const US=[[".DJI","道瓊"],[".IXIC","那斯達克"],[".SPX","標普500"],[".SOX","費城半導"],[".VIX","VIX"],["TSM","台積ADR"],["ASX","日月光ADR"],["UMC","聯電ADR"],["NVDA","輝達"],["AAPL","蘋果"],["MSFT","微軟"],["GOOGL","谷歌"],["AMZN","亞馬遜"],["META","Meta"],["TSLA","特斯拉"],["AMD","超微"],["AVGO","博通"],["INTC","英特爾"]];
+let usAt=0;
 async function loadUS(){
   try{
     const j=await getJSON("https://quote.cnbc.com/quote-html-webservice/restQuote/symbolType/symbol?symbols="+encodeURIComponent(US.map(x=>x[0]).join("|"))+"&requestMethod=itv&noform=1&partnerId=2&fund=1&exthrs=1&output=json");
     let a=(j.FormattedQuoteResult&&j.FormattedQuoteResult.FormattedQuote)||[];if(!Array.isArray(a))a=[a];
     us=a.map(x=>({sym:x.symbol,n:(US.find(u=>u[0]===x.symbol)||[])[1]||x.shortName,px:num(x.last),ch:num(x.change),pct:num(x.change_pct),o:num(x.open),h:num(x.high),l:num(x.low),y:num(x.previous_day_closing),t:x.last_timedate||"",st:x.curmktstatus||""})).filter(x=>isFinite(x.px));
-    mark("us",true);
+    if(us.length){store.set("usSnap",us);usAt=Date.now()}mark("us",true);
   }catch(e){mark("us",false)}
 }
 
@@ -507,7 +515,15 @@ const ma=(bars,n,i)=>{if(i<n-1)return NaN;let s=0;for(let k=i-n+1;k<=i;k++)s+=ba
 let insti={},marginS={},flows=null;
 const ymdSlash=d=>d.replace(/-/g,"/"),ymdPlain=d=>d.replace(/-/g,"");
 const lastDay=()=>daily.date||today();
+// 個股法人、融資融券：雲端整理好的小檔（兩個一起），比直接連官方快很多
+let chipRun=null;const cloudChip=()=>chipRun||(chipRun=cloud("chip").finally(()=>setTimeout(()=>{chipRun=null},3e4)));
 async function loadInsti(force){
+  if(!force&&insti.day&&insti.day>=dueDay(1630))return;   // 已是最新一天
+  const cj=await cloudChip().catch(()=>null);
+  if(cj&&cj.day>=dueDay(1630)){insti={day:cj.day,m:cj.m};store.set("c_insti",{at:Date.now(),v:insti});mark("insti",true);return}
+  if(!daily.rows)need(["daily"]);await dailyAny();
+  if(cj&&(cj.day>=lastDay()||!insti.day||insti.day<cj.day))insti={day:cj.day,m:cj.m};
+  if(cj&&cj.day>=lastDay()){mark("insti",true);return}
   const d=lastDay();
   insti=await cached("insti",6,async()=>{
     const out={day:d,m:{}};
@@ -520,6 +536,9 @@ async function loadInsti(force){
   },force&&insti.day!==d).catch(()=>insti);
 }
 async function loadMarginS(force){
+  if(!force&&marginS._d&&marginS._d>=dueDay(2230))return;
+  const cj=await cloudChip().catch(()=>null);
+  if(cj&&cj.mg){marginS=Object.assign({_d:cj.mday},cj.mg);store.set("c_marginS",{at:Date.now(),v:marginS});mark("marginS",true);return}
   marginS=await cached("marginS",6,async()=>{
     const out={};
     const [l,o]=await Promise.allSettled([getJSON("https://openapi.twse.com.tw/v1/exchangeReport/MI_MARGN"),getJSON("https://www.tpex.org.tw/openapi/v1/tpex_mainboard_margin_balance")]);
@@ -530,7 +549,9 @@ async function loadMarginS(force){
   },force).catch(()=>marginS);
 }
 async function loadFlows(force){
-  flows=await cached("flows",3,async()=>{
+  flows=await cached("flows",1,async()=>{
+    const cj=await cloud("flows",6000).catch(()=>null);if(cj&&cj.l&&cj.day>=dueDay(1630))return cj;
+    if(!daily.rows)need(["daily"]);await dailyAny();if(cj&&cj.l&&cj.day>=lastDay())return cj;
     // 今天的還沒公布（開盤前、盤中）或假日時，往前找最近有資料的一天
     let a,b,c,d,ds=[lastDay()];for(let k=1;k<=9&&ds.length<6;k++){const x=new Date(ds[0]+"T00:00:00Z");x.setUTCDate(x.getUTCDate()-k);if(x.getUTCDay()%6)ds.push(x.toISOString().slice(0,10))}
     for(d of ds){
@@ -538,7 +559,7 @@ async function loadFlows(force){
       if(a.status!=="fulfilled"||(a.value.data||[]).length)break;
     }
     const out={day:d};
-    if(a.status==="fulfilled"&&(a.value.data||[]).length){const g=k=>{const r=a.value.data.filter(x=>String(x[0]).includes(k));return r.reduce((s,x)=>s+num(x[3]),0)};out.l=[g("外資及陸資"),g("投信"),g("自營商"),num((a.value.data.find(x=>String(x[0]).includes("合計"))||[])[3])];out.lDay=rocDate(a.value.date)}
+    if(a.status==="fulfilled"&&(a.value.data||[]).length){const g=k=>{const r=a.value.data.filter(x=>String(x[0]).trim().startsWith(k));return r.reduce((s,x)=>s+num(x[3]),0)};out.l=[g("外資"),g("投信"),g("自營商"),num((a.value.data.find(x=>String(x[0]).includes("合計"))||[])[3])];out.lDay=rocDate(a.value.date)}
     const td=b.status==="fulfilled"&&b.value.tables&&b.value.tables[0]&&b.value.tables[0].data;
     if(td){const g=k=>num((td.find(x=>String(x[0]).trim()===k)||[])[3]);out.o=[g("外資及陸資合計"),g("投信"),g("自營商合計"),g("三大法人合計*")]}
     const mt=c.status==="fulfilled"&&c.value.tables&&c.value.tables[0]&&c.value.tables[0].data;
@@ -762,19 +783,20 @@ function verdict(stn,T){const c=crashOn();
   return ["只適合小量買","#ffb020",stn==="rebound"?"大盤剛從超跌反彈，優勢比綠燈小很多，不要追高。":"大盤偏弱但還不到嚴重超跌，優勢不大。"]}
 // 六個市場指標：一眼看完，點開看說明與 20 年統計
 function indBox(){
-  const g=aiD.glob||{},x=aiD.fx||{},u=aiD.fut||{},c=aiD.crash||{},mm=(fund&&fund.mm)||[],m20=typeof aiD.m20==="number"?aiD.m20:mm.length>20?(mm[mm.length-1][1]/mm[mm.length-21][1]-1)*100:null;
+  const g=aiD.glob||{},x=aiD.fx||{},u=aiD.fut||{},c=aiD.crash||{},U=k=>us.find(q=>q.sym===k)||{},ud=(k,n)=>{const q=U(k);return isFinite(q.pct)&&q.pct!==null?t(n,(q.pct>0?"+":"")+F(q.pct,1)+"%",q.pct>=1?"偏強":q.pct<=-1?"偏弱":"變化不大",q.pct>=1?"var(--up)":q.pct<=-1?"var(--down)":N):t(n,"—","",N)},vx=U(".VIX").px>0?U(".VIX").px:g.vix,fl=flows&&flows.l&&flows.o?(flows.l[0]+flows.o[0])/1e8:null,mm=(fund&&fund.mm)||[],m20=typeof aiD.m20==="number"?aiD.m20:mm.length>20?(mm[mm.length-1][1]/mm[mm.length-21][1]-1)*100:null;
   const W="#ffb020",R="#ff5a4a",G="#25d925",N="#aaa",t=(n,v,w,k)=>`<div><span>${n}</span><b>${v}</b><small style="color:${k}">${w}</small></div>`,b=aiD.breadth;
   return `<div class="inds">${t("站上季線",F(b,0)+"%",b<15?"嚴重超跌":b<25?"偏弱":b<40?"普通":"偏強",b<15?G:b<25?W:N)}
    ${t("急跌警示",c.on?"有":"無",c.on?"張數減半":"年線仍向上",c.on?R:G)}
    ${m20==null?t("融資 20 日","—","",N):t("融資 20 日",pct(m20,1),m20<=-10?"大量斷頭":m20<=-5?"明顯減少":m20>=5?"明顯增加":"變化不大",m20<=-10?G:m20>=5?W:N)}
-   ${typeof g.vix==="number"?t("美股 VIX",F(g.vix,1),g.vix>=30?"極度恐慌":g.vix>=25?"恐慌":g.vix>=20?"偏緊張":"平靜",g.vix>=25?R:g.vix>=20?W:N):t("美股 VIX","—","",N)}
+   ${typeof vx==="number"?t("美股 VIX",F(vx,1),vx>=30?"極度恐慌":vx>=25?"恐慌":vx>=20?"偏緊張":"平靜",vx>=25?R:vx>=20?W:N):t("美股 VIX","—","",N)}
    ${typeof x.c20==="number"?t("台幣 20 日",F(Math.abs(x.c20),1)+"%",x.c20>0?"貶值":"升值",N):t("台幣 20 日","—","",N)}
-   ${typeof u.f==="number"?t("外資期貨",F(Math.abs(u.f)/1e4,1)+" 萬口",u.f<0?"淨空單":"淨多單",u.f<0?W:G):t("外資期貨","—","",N)}</div>
-   <details class="btbox"><summary>指標說明與 20 年統計</summary>${bhSpark()}${crashBox()}${fxBox()}${glbBox()}${futBox()}</details>`}
+   ${typeof u.f==="number"?t("外資期貨",F(Math.abs(u.f)/1e4,1)+" 萬口",u.f<0?"淨空單":"淨多單",u.f<0?W:G):t("外資期貨","—","",N)}
+   ${typeof fl==="number"&&isFinite(fl)?t("外資現貨",(fl>0?"+":"")+fmtC(fl,0)+" 億",(flows.day||"").slice(5).replace("-","/")+(fl>0?" 買超":" 賣超"),fl>0?"var(--up)":"var(--down)"):t("外資現貨","—","",N)}${ud(".SOX","費城半導體")}${ud("TSM","台積電 ADR")}</div>
+   <details class="btbox"><summary>指標說明與 20 年統計</summary>${bhSpark()}${crashBox()}${fxBox()}${glbBox()}${futBox()}<div class="foot" style="padding:8px 0 0">外資現貨、費半、台積電 ADR 是即時參考，<b>沒有列入燈號和排名</b>。${aiD.dates?`<br>名單使用的資料日期：股價 ${esc(aiD.date)}・法人 ${esc(aiD.dates.insti||"—")}・融資 ${esc(aiD.dates.margin?kd(aiD.dates.margin):"—")}・台幣 ${esc(aiD.dates.fx||"—")}・VIX ${esc(aiD.dates.vix||"—")}・外資期貨 ${esc(u.date||"—")}`:""}</div></details>`}
 // 個股補充資訊：葛蘭碧訊號、法人連買賣、融資變化、營收、本益比
 function sugMore(x){const t=[],f=fd(x.c),L=granD&&granD.date===aiD.date&&granD.lists||{};
   for(const r of GRAN){const st=granStat(r[0]),good=r[1]==="買"?st.ex>.3:st.ex<-.3;if(good&&(L[r[0]]||[]).some(y=>y.c===x.c))t.push([r[1]==="買"?"葛蘭碧買點・"+r[2]:"⚠ 葛蘭碧賣點・"+r[2],r[1]==="買"?"var(--up)":"var(--down)"])}
-  const s=(v,n)=>typeof v==="number"&&Math.abs(v)>=3&&t.push([n+(v>0?"連買 ":"連賣 ")+Math.abs(v)+" 天",v>0?"var(--up)":"var(--down)"]);s(x.fs,"外資");s(x.ts,"投信");
+  const s=(v,n)=>typeof v==="number"&&Math.abs(v)>=3&&t.push([n+(v>0?"連買 ":"連賣 ")+Math.abs(v)+" 天",v>0?"var(--up)":"var(--down)"]);s(x.fs,"外資");s(x.ts,"投信");if(typeof x.f5p==="number"&&Math.abs(x.f5p)>=3)t.push(["外資 5 日占量 "+pct(x.f5p,1),""]);
   const mb=typeof x.mb20==="number"?x.mb20:f.mb20;if(typeof mb==="number"&&Math.abs(mb)>=10)t.push(["融資 20 日 "+pct(mb,1),""]);
   if(typeof x.rvy==="number")t.push(["營收年增 "+yoyT(x.rvy),x.rvy>0?"var(--up)":"var(--down)"]);
   t.push([x.pe>0?"本益比 "+F(x.pe,1):"目前虧損或無本益比",""]);
@@ -1183,7 +1205,7 @@ function renderMarket(){
   if(flows){const yi=v=>isFinite(v)?`<b class="${cls(v)}">${v>0?"+":""}${fmtC(v/1e8,2)}</b>`:"—";
     h+=`<div class="sec"><span>三大法人買賣超（億元）</span><span>${flows.lDay||flows.day||""}</span></div><div class="qh" style="grid-template-columns:28% 24% 24% 24%;font-size:.9rem;position:static"><span>上市／上櫃</span><span>外資</span><span>投信</span><span>自營商</span></div>`+
      [["上市",flows.l],["上櫃",flows.o]].filter(x=>x[1]).map(([n,a])=>`<div class="qr" style="grid-template-columns:28% 24% 24% 24%;height:44px;font-size:1rem"><div class="nm"><b>${n}</b></div><div>${yi(a[0])}</div><div>${yi(a[1])}</div><div>${yi(a[2])}</div></div>`).join("");
-    if(flows.mf)h+=`<div class="kv"><div><span>融資餘額</span><b>${fmtC(flows.mf[0]/1e5,0)}億 ${lots2(flows.mf[1]/1e5,"億")}</b></div><div><span>融券餘額</span><b>${fmtC(flows.ms[0],0)}張 ${lots2(flows.ms[1],"")}</b></div></div>`;}
+    if(flows.mf&&flows.ms)h+=`<div class="kv"><div><span>融資餘額</span><b>${fmtC(flows.mf[0]/1e5,0)}億 ${lots2(flows.mf[1]/1e5,"億")}</b></div><div><span>融券餘額</span><b>${fmtC(flows.ms[0],0)}張 ${lots2(flows.ms[1],"")}</b></div></div>`;}
   const hot=Object.keys(rows).filter(c=>/^\d{4}$/.test(c)).sort((a,b)=>(rows[b][7]||0)-(rows[a][7]||0)).slice(0,10);
   h+=`<div class="sec"><span>成交量排行</span><span>上市＋上櫃</span></div>`+hot.map(stockRow).join("");
   h+=`<div class="foot">報價來源：證交所、櫃買中心、期交所、CNBC。盤中報價可能延遲，僅供參考。</div>`;
@@ -1468,7 +1490,7 @@ function chipHTML(c){
   const a=insti.m&&insti.m[c],m=marginS[c];
   if(!a&&!m)return `<div class="sec"><span>籌碼</span><span>讀取中…</span></div>`;
   return `<div class="sec"><span>三大法人買賣超（張）</span><span>${insti.day||""}</span></div>${a?`<div class="kv"><div><span>外資</span>${lots(a[0])}</div><div><span>投信</span>${lots(a[1])}</div><div><span>自營商</span>${lots(a[2])}</div><div><span>合計</span>${lots(a[3])}</div></div>`:`<div class="empty" style="padding:14px">沒有資料</div>`}
-   <div class="sec"><span>融資融券（張）</span><span>${daily.date||""}</span></div>${m?`<div class="kv"><div><span>融資餘額</span><b>${fmtC(m[0],0)}</b></div><div><span>融資增減</span>${lots(m[1])}</div><div><span>融券餘額</span><b>${fmtC(m[2],0)}</b></div><div><span>融券增減</span>${lots(m[3])}</div><div><span>券資比</span><b>${m[0]?F(m[2]/m[0]*100,2)+"%":"—"}</b></div><div><span>資使用率</span><b>${m[4]?F(m[0]/m[4]*100,2)+"%":"—"}</b></div></div>`:`<div class="empty" style="padding:14px">這檔沒有信用交易資料</div>`}`;
+   <div class="sec"><span>融資融券（張）</span><span>${marginS._d||daily.date||""}</span></div>${m?`<div class="kv"><div><span>融資餘額</span><b>${fmtC(m[0],0)}</b></div><div><span>融資增減</span>${lots(m[1])}</div><div><span>融券餘額</span><b>${fmtC(m[2],0)}</b></div><div><span>融券增減</span>${lots(m[3])}</div><div><span>券資比</span><b>${m[0]?F(m[2]/m[0]*100,2)+"%":"—"}</b></div><div><span>資使用率</span><b>${m[4]?F(m[0]/m[4]*100,2)+"%":"—"}</b></div></div>`:`<div class="empty" style="padding:14px">這檔沒有信用交易資料</div>`}`;
 }
 function holdHTML(c){
   const h=holds[c],r=holdCalc(c);
@@ -1613,7 +1635,8 @@ async function refreshRT(){
   if(rtAgain)refreshRT();   // 等待期間要看的股票變了（例如推薦名單剛到），馬上補抓
 }
 // 建議買進、自選只需要台指近一筆；美股和其他期貨在行情頁才抓
-async function refreshIntl(){const full=tab==="intl"||tab==="market";await Promise.all([full?loadUS():null,loadFutures(!full)]);if(!ovKind&&(tab==="intl"||tab==="suggest"||tab==="market"||tab==="watch"))rerender()}
+async function refreshIntl(){const full=tab==="intl"||tab==="market";if(!full&&Date.now()-usAt>3e5)loadUS().then(redraw);   // 建議買進頁的美股：5 分鐘抓一次，不擋其他資料
+  await Promise.all([full?loadUS():null,loadFutures(!full)]);if(!ovKind&&(tab==="intl"||tab==="suggest"||tab==="market"||tab==="watch"))rerender()}
 function schedule(){clearInterval(timer);timer=setInterval(()=>{
   if(document.hidden||!S.auto)return;
   if(tab==="intl"){if(isNightOpen()||isTrading()||iSel.startsWith("us"))refreshIntl();return}
@@ -1625,7 +1648,7 @@ function schedule(){clearInterval(timer);timer=setInterval(()=>{
 const LD={ai:loadAI,gran:loadGran,fund:loadFund,brk:loadBrk,daily:loadDaily,info:loadInfo,news:loadNews,mops:loadMops,flows:loadFlows,insti:loadInsti,marginS:loadMarginS};
 const HAS={ai:()=>aiD,gran:()=>granD,fund:()=>fund.date,brk:()=>brkD,daily:()=>daily.rows,info:()=>info.rows,news:()=>news.length,mops:()=>mops.length,flows:()=>flows,insti:()=>insti.m,marginS:()=>Object.keys(marginS).length};
 const PUT={ai:v=>aiD=v,gran:v=>granD=v,fund:v=>fund=v,brk:v=>brkD=v,daily:v=>daily=v,info:v=>info=v,news:v=>news=v,mops:v=>mops=v,flows:v=>flows=v,insti:v=>insti=v,marginS:v=>marginS=v};
-const TABN={suggest:["ai","gran"],ai:["ai"],rise:["brk"],watch:["daily"],market:["daily","info","flows"]};
+const TABN={suggest:["ai","gran","flows"],ai:["ai"],rise:["brk"],watch:["daily"],market:["daily","info","flows"]};
 const OVN={stock:["fund","gran","insti","marginS","info","daily","news","mops"],search:["daily","info"],ind:["info","daily"],indlist:["info","daily"],newlist:["info","daily"],otchist:["info"],news:["news"],mops:["mops","info"],gran:["gran"],alerts:["daily"],status:Object.keys(LD)};
 const ldAt={},ldRun={};
 function hydrate(k){if(HAS[k]())return;const c=store.get("c_"+k,null);if(c&&c.v)try{PUT[k](c.v)}catch(e){}}
@@ -1635,20 +1658,20 @@ function need(keys,force){
     hydrate(k);
     if(ldRun[k])return ldRun[k];
     if(!force&&ldAt[k]&&Date.now()-ldAt[k]<3e5&&HAS[k]())return null;
-    const go1=async()=>{if(k==="flows"||k==="insti"){if(!daily.rows)need(["daily"]);await dailyAny()}await LD[k](force)};   // 這兩項要先知道最近交易日
+    const go1=async()=>{await LD[k](force)};
     return ldRun[k]=go1().finally(()=>{ldAt[k]=Date.now();delete ldRun[k];redraw()});
   }))}
 let idleT=null;
 async function boot(force){
   const main=need(["ai"],force).then(()=>Promise.all([refreshRT(),aiD&&aiD.m20===undefined?need(["fund"]):null]));
-  clearTimeout(idleT);idleT=setTimeout(()=>need(["fund","daily"]).then(()=>need(["info","flows"])),4000);   // 主畫面好了之後，閒置時先備好個股頁常用的
+  clearTimeout(idleT);idleT=setTimeout(()=>need(["fund","daily"]),4000);   // 主畫面好了之後，閒置時先備好個股頁常用的
   await Promise.allSettled([main,refreshRT(),refreshIntl(),need((TABN[tab]||[]).filter(k=>k!=="ai"),force),ovKind?need(OVN[ovKind],force):null]);
   rerender();
 }
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)boot(false)});
 // 清理舊版留在手機裡的逐月 K 線快取（現在改用 K 線檔），只留最近 120 筆
 try{const ks=[];for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(/^h_/.test(k))ks.push(k)}if(ks.length>120){ks.sort((a,b)=>a.slice(-6).localeCompare(b.slice(-6)));ks.slice(0,ks.length-120).forEach(k=>localStorage.removeItem(k))}}catch(e){}
-applyS();["ai","gran"].forEach(hydrate);render();boot(false);schedule();getMyVer().then(()=>{if(tab==="more")render()});setTimeout(()=>checkUpdate(false),2500);
+applyS();["ai","gran","flows"].forEach(hydrate);us=store.get("usSnap",[]);render();boot(false);schedule();getMyVer().then(()=>{if(tab==="more")render()});setTimeout(()=>checkUpdate(false),2500);
 /* ===== 介面自動更新（由 index.html 載入器負責下載） ===== */
 window.__appOK=true;store.del("ota_booting");
 // 新介面下載好後自動套用：在首頁沒打字時馬上換；否則等下次切回 App 時換

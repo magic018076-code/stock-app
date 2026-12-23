@@ -10,7 +10,7 @@ import json, os, time, datetime as dt
 
 TW = dt.timezone(dt.timedelta(hours=8))
 H = 20  # 看之後幾個交易日
-VER = 32  # 回測程式版本；改版時自動重跑
+VER = 33  # 回測程式版本；改版時自動重跑
 
 
 def frames(series, dates):
@@ -1493,7 +1493,9 @@ def score_today(series, dates, fund=None, ind=None, top=150, warn=None):
     try:
         mm = (fund or {}).get("mm") or []
         if len(mm) > 20:
-            mmb = (mm[-1][1] / mm[-21][1] - 1) * 100
+            cal = [int(d.replace("-", "")) for d in dates if int(d.replace("-", "")) <= mm[-1][0]]
+            old = [x for x in mm if x[0] <= cal[-21]]       # 用交易日曆往前數 20 天（跟回測一致）
+            mmb = (mm[-1][1] / old[-1][1] - 1) * 100
             print(f"全市場融資 20 日增減：{mmb:+.1f}%", flush=True)
     except Exception:
         pass
@@ -1594,7 +1596,7 @@ def score_today(series, dates, fund=None, ind=None, top=150, warn=None):
         pr = max(0, min(100, bisect.bisect_right(m["q"], sc) - 1))
         out[c] = pr
         rows.append({"c": c, "n": rs[-1][1], "m": rs[-1][2], "px": round(px, 2), "ch": round(x["ch"], 2), "ai": pr,
-                     "raw": round(sc, 2), "why": skip_why(x), "ic": (ind or {}).get(c, ""), "pts": sorted(pts, key=lambda z: -z[1])[:6],
+                     "raw": round(sc, 2), "f5p": round(x["f5p"], 1) if "f5p" in x else None, "why": skip_why(x), "ic": (ind or {}).get(c, ""), "pts": sorted(pts, key=lambda z: -z[1])[:6],
                      "v20": round(v20), "pos": round(pos, 1), "atr": round(atr, 2), "amt": round(x["amt"], 2), "lo10": round(min(L[-10:]), 2), "d60": round(x["d60"], 1), "r60": round(x["r60"], 1), "dd": round(x["dd"], 1),
                      **{k: v for k, v in ((fund or {}).get("s", {}).get(c, {})).items() if k in ("pe", "dy", "pb", "rvy", "fs", "ts", "mb20")}})
     rows.sort(key=lambda r: -r["raw"])
@@ -1637,7 +1639,8 @@ def score_today(series, dates, fund=None, ind=None, top=150, warn=None):
     keep = {r["c"] for r in rows[:top]} | {r["c"] for r in recs}
     res = {"date": last, "plan": {k: plan.get(k) for k in ("ks", "kt", "hold", "cost", "liq", "tiers", "years", "states", "valid")} if plan else None, "track": track, "state": state, "crash": crash, "m20": round(mmb, 1) if mmb is not None else None, "fx": fxo, "glob": gl, "fut": _load_json("cache/fut_sum.json"), "mn10": round(mn10, 1), "model_test": m.get("test"), "dec": m.get("test_dec"), "base": m.get("test_base"),
            "top5": m.get("test_top5"), "top10": m.get("test_top"), "wf": m.get("wf"), "breadth": round(breadth, 1), "bh": bh,
-           "items": [r for r in rows if r["c"] in keep], "n": len(rows), "nliq": len(liquid), "skip": skipped}
+           "items": [r for r in rows if r["c"] in keep], "n": len(rows), "nliq": len(liquid), "skip": skipped,
+           "dates": {"insti": (fund or {}).get("date"), "margin": ((fund or {}).get("mm") or [[None]])[-1][0], "vix": max((_load_json("cache/global.json") or {}).get("vix") or {"": 0}), "fx": max(_load_json("cache/fx.json") or {"": 0})}}
     os.makedirs("out", exist_ok=True)
     json.dump(res, open("out/ai.json", "w", encoding="utf-8"), ensure_ascii=False, separators=(",", ":"))
     print(f"數據評分：{len(rows)} 檔（有流動性 {len(liquid)} 檔），建議買進 " + "／".join(f"{sum(1 for r in recs if r['tier'] == t[0])}" for t in TIERS) + f" 檔，條件排除 {len(skipped)} 檔，處置股排除 {sum(1 for r in rows if r.get('warn'))} 檔", flush=True)

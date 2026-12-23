@@ -528,6 +528,11 @@ def main():
     with open(OUT, "w", encoding="utf-8") as f:
         json.dump(res, f, ensure_ascii=False, separators=(",", ":"))
     write_daily(h, series)
+    try:
+        import build_mkt
+        build_mkt.run(sorted(h["days"]))
+    except Exception as e:
+        print("市場檔失敗（App 會改連官方網站）", e, flush=True)
     write_kfiles(h, rvh, fi, series)
     print(f"完成：{res['date']}，共 {res['days']} 個交易日，{len(res['items'])} 檔", flush=True)
 

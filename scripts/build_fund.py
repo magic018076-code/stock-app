@@ -210,6 +210,7 @@ def fetch_insti_day(d):
     time.sleep(SLEEP)
     if j is None:
         raise RuntimeError("證交所沒有回應")
+    j_tw = j.get("stat") == "OK" and bool(j.get("data"))
     if j.get("stat") == "OK":
         f = [str(x).replace(" ", "") for x in (j.get("fields") or [])]
         fi = [i for i, x in enumerate(f) if "買賣超" in x and ("外資" in x or "外陸資" in x)]      # 外資（新格式有兩欄：不含自營商＋外資自營商）
@@ -235,6 +236,9 @@ def fetch_insti_day(d):
             out[c] = [round((n(r[10]) or 0) / 1000), round((n(r[13]) or 0) / 1000), round((n(r[22]) or 0) / 1000)]
         elif len(r) >= 9:     # 舊格式
             out[c] = [round((n(r[4]) or 0) / 1000), round((n(r[7]) or 0) / 1000), round((n(r[8]) or 0) / 1000)]
+    # 只有一個市場公布時先不要存（否則另一個市場會被當成買賣 0 張）；30 天以前的才接受
+    if out and not (j_tw and rows_) and (dt.datetime.now(TW).date() - dt.date.fromisoformat(d)).days < 30:
+        raise RuntimeError("還有一個市場沒公布")
     return out
 
 
@@ -247,6 +251,15 @@ def update_insti(dates):
             del ins[d]
         open("cache/insti_fix2", "w").write(str(len(bad)))
         print(f"  法人：清掉 {len(bad)} 天只有上市的資料，重新抓", flush=True)
+    # 修補：最近 60 個交易日只存到一個市場的，每輪都清掉重抓；更早的（2014/12 起）只清一次
+    once = not os.path.exists("cache/insti_fix3")
+    bad = [d for d in dates if ins.get(d) and len(ins[d]) < 1100 and (d >= dates[-60] or (once and d >= "2014-12-01"))]
+    for d in bad:
+        del ins[d]
+    if once:
+        open("cache/insti_fix3", "w").write(str(len(bad)))
+    if bad:
+        print(f"  法人：{len(bad)} 天只有一個市場，重新抓 {bad[-5:]}", flush=True)
     want = [d for d in dates if d >= INSTI_FROM]   # 從證交所有資料的第一天起全部保留
     today = dt.datetime.now(TW).date()
     t0, k, left = time.time(), 0, 0
@@ -333,7 +346,7 @@ def run(dates):
     mk = []
     try:
         import build_margin
-        ms, mk = build_margin.summary(build_margin.update(dates))
+        ms, mk = build_margin.summary(build_margin.update(dates), dates)
         for c, v in ms.items():
             s.setdefault(c, {}).update(v)
     except Exception as e:
