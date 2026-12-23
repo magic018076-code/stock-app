@@ -142,7 +142,7 @@ function rec(name, ok, detail = "") { steps.push({ name, ok, detail }); console.
   await step("建議買進", async () => {
     await p.evaluate(() => go("suggest")); await wait(4000);
     let m = await txt("#main");
-    rec("建議買進：大盤燈號", /買/.test(await txt(".vd h2")) && (await count(".inds div")) === 6, (await txt(".vd h2")) + "｜" + (await txt(".inds")).replace(/\s+/g, " "));
+    rec("建議買進：大盤燈號", /買/.test(await txt(".vd h2")) && (await count(".inds div")) === 9 && !/—/.test(await txt(".inds")), (await txt(".vd h2")) + "｜" + (await txt(".inds")).replace(/\s+/g, " "));
     await p.$$eval("#main details.btbox", e => e.forEach(x => x.open = true)); m = await txt("#main");
     rec("建議買進：急跌警示", /急跌警示/.test(m), (m.match(/大盤急跌警示[^\n]{0,40}/) || [""])[0]);
     for (const [k, n] of [["新台幣", "匯率卡片"], ["美股", "美股卡片"], ["外資台指期", "外資期貨卡片"]]) rec("建議買進：" + n, m.includes(k), (m.match(new RegExp(k + "[^\\n]{0,50}")) || [""])[0]);
