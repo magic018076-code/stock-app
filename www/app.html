@@ -289,7 +289,7 @@ function openUrl(u){try{if(window.Capacitor&&Capacitor.Plugins.Browser){Capacito
 const IND={"01":"水泥","02":"食品","03":"塑膠","04":"紡織纖維","05":"電機機械","06":"電器電纜","08":"玻璃陶瓷","09":"造紙","10":"鋼鐵","11":"橡膠","12":"汽車","14":"建材營造","15":"航運","16":"觀光餐旅","17":"金融保險","18":"貿易百貨","19":"綜合","20":"其他","21":"化學","22":"生技醫療","23":"油電燃氣","24":"半導體","25":"電腦及週邊","26":"光電","27":"通信網路","28":"電子零組件","29":"電子通路","30":"資訊服務","31":"其他電子","32":"文化創意","33":"農業科技","34":"電子商務","35":"綠能環保","36":"數位雲端","37":"運動休閒","38":"居家生活","80":"管理股票","91":"存託憑證"};
 const indName=v=>{v=String(v??"").trim();if(!v)return"";return IND[v.padStart(2,"0")]||v};
 
-const UI_V=68; // 介面版本，要和 ota.json 一致
+const UI_V=69; // 介面版本，要和 ota.json 一致
 /* ===== 狀態 ===== */
 let S=Object.assign({swap:false,auto:true,int:10,fs:"m"},store.get("settings",{}));
 if(S.int===20&&!S.intSet)S.int=10; // 舊預設 20 秒改成 10 秒（使用者自己選過的不動）
@@ -663,7 +663,7 @@ const lbSum=()=>`盤整 ${mon(LBF.per)}以上・振幅 ${LBF.amp}%・${LBF.pos>=
    從低檔盤整股中，依「打底、轉強、籌碼、基本面」評分；並算出買進區間、停損、目標價、風險報酬比。
    規則計算，僅供參考，不構成投資建議。 */
 const tick=p=>p<10?0.01:p<50?0.05:p<100?0.1:p<500?0.5:p<1000?1:5;
-const rTick=(p,up)=>{const t=tick(p);return +(Math[up?"ceil":"floor"](p/t-1e-9)*t).toFixed(2)};
+const rTick=(p,up)=>{const t=tick(p);return +((up?Math.ceil(p/t-1e-9):Math.floor(p/t+1e-9))*t).toFixed(2)};
 let SGV=store.get("sgV","s"),SGC=store.get("sgC",""),SGS=store.get("sgS",""),sgPicked=false;
 // 類別＋排序合併成一排可左右滑的小按鈕
 const chips=(catKey,cat,sortKey,sort,lab)=>`<div class="chips">${sortKey?`<button data-${sortKey}="${sort==="ai"?"":"ai"}" class="srt on">⇅ ${sort==="ai"?"數據分數":lab}</button><i></i>`:""}${CATS.map(([k,t])=>`<button data-${catKey}="${k}" class="${(cat||"")===k?"on":""}">${t}</button>`).join("")}</div>`;
@@ -1168,7 +1168,7 @@ function idxStrip(){
   return `<div class="mstrip">${box("加權指",t,2)+box("櫃買指",o,2)+box("台指近",dn,0)}</div>`+(rtInfo?`<div class="rtline">${isTrading()?"●":"○"} ${rtTag()}${isTrading()?"・每 "+S.int+" 秒更新":"・非交易時間"}</div>`:"")+errLine();
 }
 function tileGo(k){
-  const ov=["gran","ind","alerts","news","mops","newlist","otchist","settings","status"];
+  const ov=["dt","gran","ind","alerts","news","mops","newlist","otchist","settings","status"];
   if(ov.includes(k)){openOv(k);return}
   if(k==="watch"){if(gSel==="h:"){gSel="g:0";store.set("gSel",gSel)}go("watch");return}
   if(k==="holds"){gSel="h:";store.set("gSel",gSel);go("watch");return}
@@ -1274,7 +1274,7 @@ function renderIntl(){
 function renderMore(){
   setTB("更多",{right:icBtn("tbSearch","search")});
   const on=alerts.filter(a=>a.on).length,G=(t,a)=>`<div class="sec"><span>${t}</span></div><div class="mgrid">${a.map(([k,n,x])=>`<button data-tile="${k}">${n}${x?`<em>${x}</em>`:""}</button>`).join("")}</div>`;
-  $("main").innerHTML=G("我的",[["holds","庫存損益"],["alerts","價格提醒",on||""]])+
+  $("main").innerHTML=G("我的",[["holds","庫存損益"],["alerts","價格提醒",on||""],["dt","模擬當沖",dt.pos.length||""]])+
    G("行情",[["index","指數行情"],["fut","台指期貨"],["intl","美股"],["ind","類股報價"]])+
    G("其他選股參考",[["gran","葛蘭碧法則"],["rise","即將突破"],["ai","數據精選"]])+
    G("消息",[["news","財經新聞"],["mops","重大訊息"],["newlist","新上市櫃"],["otchist","上櫃家數"]])+
@@ -1282,6 +1282,121 @@ function renderMore(){
    `<div class="li" id="checkUpd"><div class="l">檢查更新<small id="verDesc">目前版本 ${esc(myVer.name)}</small><small>介面版本 ${window.__OTA_V||UI_V}（打開 App 時自動更新）</small></div><div class="r" id="verR">›</div></div>`+
    `<div class="foot">資料來源：臺灣證券交易所、證券櫃檯買賣中心、臺灣期貨交易所、公開資訊觀測站、中央銀行、FRED、鉅亨網、CNBC。資料僅供參考，不構成投資建議。</div>`;
 }
+
+/* ===== 模擬當沖（假錢、真報價） =====
+   成交照五檔實際掛單：買進吃賣方、賣出吃買方，量不夠就不成交；手續費、當沖證交稅照算。
+   規則：只在 09:00～13:20 下單、13:20 起強制平倉、當天賠到總資金 1% 就停手、總部位不超過資金。 */
+const DT0={cap:1e6,disc:.6,pos:[],log:[],sel:"",side:1,sp:1.5,tp:3,lots:1,since:""};
+let dt=Object.assign({},DT0,store.get("dt",{})),dtMsg="",dtBusy=false,dtSeen=0;
+const saveDt=()=>store.set("dt",dt);
+const dtMin=()=>{const t=tp();return t.getUTCDay()%6?t.getUTCHours()*60+t.getUTCMinutes():-1};
+const dtOpen=()=>{const m=dtMin();return m>=540&&m<800};
+const dtYmd=()=>today().replace(/-/g,"");
+const dtLive=c=>{const r=rt[c];return r&&!r.stale&&isFinite(r.z)&&String(r.d)===dtYmd()?r:null};
+const dtFee=a=>Math.max(20,Math.floor(a*.001425*dt.disc));
+// 損益：毛利、成本（買賣手續費＋當沖證交稅 0.15%）、淨利
+function dtPL(p,px){const q=p.qty*1000,inA=p.px*q,outA=px*q,sell=p.side>0?outA:inA,cost=dtFee(inA)+dtFee(outA)+Math.floor(sell*.0015),g=(outA-inA)*p.side;return {g,cost,net:g-cost}}
+// 照五檔吃單：buy=買進。量不夠回傳 null（漲停買不到、跌停賣不掉）
+function dtWalk(r,buy,qty){const P=(buy?r.ap:r.bp)||[],V=(buy?r.as:r.bs)||[];let left=qty,s=0;
+  for(let i=0;i<P.length&&left>0;i++){if(!(P[i]>0)||!(V[i]>0))continue;const k=Math.min(left,V[i]);s+=k*P[i];left-=k}
+  return left>0?null:s/qty}
+const dtToday=()=>dt.log.filter(x=>x.d===dtYmd());
+const dtDay=()=>dtToday().reduce((s,x)=>s+x.net,0)+dt.pos.reduce((s,p)=>{const r=dtLive(p.c);return s+(r?dtPL(p,r.z).net:0)},0);
+const dtUsed=()=>dt.pos.reduce((s,p)=>s+p.px*p.qty*1000,0);
+function dtClose(p,px,why){const z=dtPL(p,px);dt.log.unshift({d:p.d,c:p.c,n:p.n,s:p.side,q:p.qty,i:p.px,o:px,g:Math.round(z.g),k:z.cost,net:Math.round(z.net),why,t0:p.t,t1:tp().toISOString().slice(11,16)});
+  if(dt.log.length>500)dt.log.length=500;dt.pos=dt.pos.filter(x=>x!==p);saveDt();dtMsg=`${p.n} ${why}，${z.net>=0?"賺":"賠"} ${fmtC(Math.abs(z.net),0)} 元`;toast(dtMsg)}
+// 這段期間有沒有碰到停損／停利。上次看到之後才創的新低（高）才算；兩個都碰到時當作先停損
+function dtHit(p,h,l){const L=p.side>0,bad=L?l<=p.stop&&l<p.lo:h>=p.stop&&h>p.hi,good=L?h>=p.tgt&&h>p.hi:l<=p.tgt&&l<p.lo;return bad?"停損":good?"停利":""}
+function dtTick(){
+  if(!dt.pos.length)return;const now=Date.now(),gap=now-dtSeen>40000;dtSeen=now;let ch=false;
+  for(const p of dt.pos.slice()){const r=dtLive(p.c);
+    if(!r||p.d!==dtYmd())continue;
+    const L=p.side>0,m=dtMin(),out=dtWalk(r,!L,p.qty);
+    const hit=dtHit(p,r.h,r.l),st=L?r.z<=p.stop:r.z>=p.stop,tg=L?r.z>=p.tgt:r.z<=p.tgt;
+    if(m>=810&&String(r.t)>="13:30"){dtEnd(p,r.z,hit);ch=true;continue}   // App 沒開著、錯過平倉時間
+    if(hit==="停損"||st){
+      // 剛剛才碰到：用現在掛單成交；App 離開過：用停損價再差一檔估計
+      const px=st?(gap&&hit?dtSlip(p):out):dtSlip(p);
+      if(px===null){p.lock=true;ch=true;continue}   // 跌停（漲停）鎖死，出不掉
+      dtClose(p,px,"停損");ch=true;continue}
+    if(hit==="停利"||tg){dtClose(p,p.tgt,"停利");ch=true;continue}
+    p.lock=false;
+    if(m>=800&&m<805&&out!==null){dtClose(p,out,"時間到平倉");ch=true;continue}
+    if(r.l<p.lo||r.h>p.hi){p.lo=Math.min(p.lo,r.l);p.hi=Math.max(p.hi,r.h);ch=true}
+  }
+  if(ch)saveDt();
+}
+const dtSlip=p=>+(p.side>0?p.stop-tick(p.stop):p.stop+tick(p.stop)).toFixed(2);
+// 收盤後才結算：鎖死出不掉的只能用收盤價估，實際上會被迫留倉，隔天可能賠更多
+const dtEnd=(p,c,hit)=>p.lock?dtClose(p,c,"鎖死留倉（收盤價估）"):dtClose(p,hit==="停損"?dtSlip(p):hit==="停利"?p.tgt:c,hit||"收盤結算");
+// 隔天才打開：用那一天的 K 線結算
+async function dtSettle(){
+  for(const p of dt.pos.slice()){if(p.d===dtYmd())continue;
+    try{const f=await loadKFile(p.c),b=f.d.find(x=>x[0].replace(/-/g,"")===p.d);if(!b||!dt.pos.includes(p))continue;
+      const hit=dtHit(p,b[2],b[3]);dtEnd(p,b[4],hit)}catch(e){}}
+  if(ovKind==="dt")renderOv()}
+// 目前這張單：建議張數＝這筆最多賠總資金 0.5%
+function dtPlan(){const c=dt.sel,r=dtLive(c),q=quote(c),px=r?((dt.side>0?r.ap[0]:r.bp[0])||r.z):q.px;if(!(px>0))return null;
+  const L=dt.side>0,stop=rTick(px*(1-dt.side*dt.sp/100),!L),tgt=rTick(px*(1+dt.side*dt.tp/100),L),room=Math.floor((dt.cap-dtUsed())/(px*1000));
+  const one=dtPL({px,qty:1,side:dt.side},stop).net,rec=Math.max(0,Math.min(room,Math.floor(dt.cap*.005/-one))),qty=dt.lots,x=dtPL({px,qty,side:dt.side},stop),y=dtPL({px,qty,side:dt.side},tgt),be=dtPL({px,qty,side:dt.side},px).cost/(px*qty*1000)*100;
+  return {px,stop,tgt,room,rec,loss:x.net,win:y.net,be,r,q}}
+function dtBlock(){const m=dtMin();
+  if(!dtOpen())return m>=800&&m<825?"13:20 後不再開新單":"開盤時間 09:00～13:20 才能下單";
+  if(dtDay()<=-dt.cap*.01)return "今天已賠到總資金 1%，停手，明天再來";
+  return ""}
+async function dtOrder(){
+  if(dtBusy)return;const no=dtBlock();if(no)return toast(no);
+  dtBusy=true;const c=dt.sel;try{await loadRT([c])}catch(e){}dtBusy=false;
+  const r=dtLive(c);if(!r)return toast("沒有這檔的即時報價，不能成交");
+  if(dt.pos.some(p=>p.c===c))return toast("這檔已經有部位，先平倉");
+  const a=dtPlan(),warn=aiD&&aiD.items.find(x=>x.c===c&&x.warn);if(warn)return toast("處置股不能當沖");
+  if(!a||dt.lots>a.room)return toast("資金不夠買 "+dt.lots+" 張");
+  const px=dtWalk(r,dt.side>0,dt.lots);if(px===null)return toast(dt.side>0?"賣方掛單不夠，沒有成交":"買方掛單不夠，沒有成交");
+  const s=dt.side;dt.pos.push({c,n:r.n||nameOf(c),side:s,qty:dt.lots,px:+px.toFixed(4),d:dtYmd(),t:tp().toISOString().slice(11,16),lo:r.l,hi:r.h,stop:rTick(px*(1-s*dt.sp/100),s<0),tgt:rTick(px*(1+s*dt.tp/100),s>0)});
+  if(!dt.since)dt.since=today();dtSeen=Date.now();saveDt();toast(`已${s>0?"買進":"賣出"} ${r.n||c} ${dt.lots} 張 @ ${F(px,2)}`);renderOv()}
+async function dtExit(i){const p=dt.pos[i];if(!p)return;if(!dtOpen())return toast("現在不是交易時間，會用收盤價結算");
+  try{await loadRT([p.c])}catch(e){}if(!dt.pos.includes(p))return renderOv();const r=dtLive(p.c),px=r&&dtWalk(r,p.side<0,p.qty);if(!px)return toast(p.side>0?"跌停或沒有買方，賣不掉":"漲停或沒有賣方，補不回來");dtClose(p,px,"手動平倉");renderOv()}
+// 練習名單：成交金額大、當天振幅 3% 以上、資金買得起一張。只是流動性夠，不是推薦
+function dtList(){const R=daily.rows||{};return Object.keys(R).filter(c=>{const x=R[c],y=x[2]-x[3];return /^\d{4}$/.test(c)&&!/^00/.test(c)&&x[8]>=1e9&&x[2]*1000<=dt.cap&&(x[5]-x[6])/y>=.03&&Math.abs(x[3]/y)<.095}).sort((a,b)=>R[b][8]-R[a][8]).slice(0,12)}
+function dtStats(){const a=dt.log,n=a.length;if(!n)return null;const net=a.reduce((s,x)=>s+x.net,0),g=a.reduce((s,x)=>s+x.g,0),k=a.reduce((s,x)=>s+x.k,0),w=a.filter(x=>x.net>0),m=net/n,sd=Math.sqrt(a.reduce((s,x)=>s+(x.net-m)**2,0)/Math.max(1,n-1));
+  let e=0,pk=0,dd=0;for(const x of a.slice().reverse()){e+=x.net;pk=Math.max(pk,e);dd=Math.min(dd,e-pk)}
+  const t=sd?m/(sd/Math.sqrt(n)):0,av=b=>b.length?b.reduce((s,x)=>s+x.net,0)/b.length:0;
+  return {n,net,g,k,win:w.length/n*100,m,dd,aw:av(w),al:av(a.filter(x=>x.net<=0)),
+    v:n<50?["還看不準","#aaa",`再記錄 ${50-n} 筆才夠判斷，現在的輸贏可能只是運氣。`]:net<=0?["目前不賺錢","#ff5a4a","扣掉成本是賠的，不要用真錢做。"]:t<2?["還不能證明有效","#ffb020","雖然是賺的，但幅度還可能只是運氣，請繼續用模擬單。"]:["目前有優勢","#25d925","扣成本後穩定賺錢。真錢會更難，因為有成交延遲和心理壓力，要先從最小張數開始。"]}}
+function dtHTML(){
+  const sg=v=>`<b class="${cls(v)}">${v>0?"+":""}${fmtC(v,0)}</b>`,day=dtDay(),no=dtBlock(),st=dtStats(),a=dt.sel?dtPlan():null,R=daily.rows||{};
+  const B=(k,v,t,on)=>`<button data-dt="${k}" data-v="${v}" class="${on?"on":""}">${t}</button>`;
+  let h=`<div class="hsum"><div><span>今天損益（扣成本）</span>${sg(day)}</div><div><span>累計損益（${dt.log.length} 筆）</span>${sg(st?st.net:0)}</div></div>`;
+  if(no)h+=`<div class="foot" style="color:#ffb020;padding:8px 12px"><b>${no}</b></div>`;
+  h+=`<div class="sec"><span>目前部位・${dt.pos.length}</span><span>13:20 自動平倉</span></div>`+(dt.pos.map((p,i)=>{const r=dtLive(p.c),z=r?dtPL(p,r.z):null;return `<div class="ed"><div class="l">${esc(p.n)} <small style="display:inline;color:${p.side>0?"var(--up)":"var(--down)"}">${p.side>0?"做多":"做空"} ${p.qty} 張</small><small>成本 ${F(p.px,2)}・現價 ${r?F(r.z,2):"—"}</small><small>停損 ${F(p.stop,2)}・停利 ${F(p.tgt,2)}${p.lock?"・<b style='color:#ff5a4a'>鎖死出不掉</b>":""}</small></div><span>${z?sg(z.net):"—"}</span><button class="del" data-dt="exit" data-v="${i}">平倉</button></div>`}).join("")||`<div class="empty" style="padding:14px">沒有部位</div>`);
+  h+=`<div class="sec"><span>下模擬單</span><span>${rtInfo?rtTag():""}</span></div><div style="padding:8px 12px 0"><input type="text" id="dtq" inputmode="numeric" maxlength="4" placeholder="輸入 4 碼股票代號" value="${esc(dt.sel)}"></div>`;
+  const list=dtList();if(list.length)h+=`<div class="chips">${list.map(c=>B("sel",c,esc(R[c][0]),dt.sel===c)).join("")}</div>`;
+  if(a){const q=a.q;
+    h+=`<div class="li"><div class="l"><b>${esc(q.n||dt.sel)}</b> ${dt.sel}<small>${a.r?`買 ${F(a.r.bp[0],2)}・賣 ${F(a.r.ap[0],2)}`:"沒有今天的即時報價"}</small></div><div class="r ${cls(q.ch)}">${F(q.px,2)}　${q.pct>0?"+":""}${F(q.pct,2)}%</div></div>
+    <div class="seg">${B("side",1,"先買後賣（看漲）",dt.side>0)}${B("side",-1,"先賣後買（看跌）",dt.side<0)}</div>
+    <div class="capr"><span>停損</span>${[1,1.5,2,3].map(v=>B("sp",v,v+"%",dt.sp===v)).join("")}</div><div class="capr"><span>停利</span>${[2,3,4,6].map(v=>B("tp",v,v+"%",dt.tp===v)).join("")}</div>
+    <div class="capr"><span>張數</span>${B("lots",Math.max(1,dt.lots-1),"－")}<b style="min-width:2.2em;text-align:center">${dt.lots}</b>${B("lots",dt.lots+1,"＋")}${B("lots",Math.max(1,a.rec),"建議 "+a.rec+" 張",dt.lots===a.rec)}</div>
+    <div class="kv"><div><span>停損 ${F(a.stop,2)}</span>${sg(Math.round(a.loss))}</div><div><span>停利 ${F(a.tgt,2)}</span>${sg(Math.round(a.win))}</div><div><span>回本要漲跌</span><b>${F(a.be,2)}%</b></div><div><span>資金最多可買</span><b>${Math.max(0,a.room)} 張</b></div></div>
+    ${a.rec<dt.lots?`<div class="foot" style="color:#ff9b7a;padding:6px 12px 0">${a.rec?`這樣停損會賠超過總資金 0.5%，建議最多 ${a.rec} 張。`:"這檔股價太高，買 1 張停損就會賠超過總資金 0.5%，不建議做。"}</div>`:""}
+    <div style="padding:10px 12px"><button data-dt="go" data-v="1" style="width:100%;padding:13px;border-radius:9px;font-weight:700;font-size:1rem;${no?"background:#333;color:#888":dt.side>0?"background:#e8322a;color:#fff":"background:#1c9c3c;color:#fff"}">${dt.side>0?"模擬買進":"模擬賣出"} ${dt.lots} 張</button></div>`}
+  else if(dt.sel)h+=`<div class="empty" style="padding:14px">找不到 ${esc(dt.sel)} 的報價</div>`;
+  h+=`<div class="sec"><span>成績單</span><span>${dt.since?dt.since+" 起":""}</span></div>`;
+  h+=st?`<div class="vd" style="border-color:${st.v[1]}"><h2 style="color:${st.v[1]}">${st.v[0]}</h2><p>${st.v[2]}</p></div><div class="kv"><div><span>勝率</span><b>${F(st.win,0)}%</b></div><div><span>平均每筆</span>${sg(Math.round(st.m))}</div><div><span>賺的平均</span>${sg(Math.round(st.aw))}</div><div><span>賠的平均</span>${sg(Math.round(st.al))}</div><div><span>沒扣成本</span>${sg(st.g)}</div><div><span>手續費＋稅</span><b class="down">-${fmtC(st.k,0)}</b></div><div><span>最多連續賠掉</span>${sg(Math.round(st.dd))}</div><div><span>占總資金</span><b class="${cls(st.net)}">${pct(st.net/dt.cap*100,1)}</b></div></div>
+   <details class="btbox"><summary>每筆紀錄</summary><table><tr><th>日期・股票</th><th>進→出</th><th>淨損益</th></tr>${dt.log.slice(0,60).map(x=>`<tr><td>${x.d.slice(4,6)}/${x.d.slice(6)} ${esc(x.n)} ${x.s>0?"多":"空"}${x.q}</td><td>${F(x.i,2)}→${F(x.o,2)}<br><small>${x.why}</small></td><td class="${cls(x.net)}">${x.net>0?"+":""}${fmtC(x.net,0)}</td></tr>`).join("")}</table></details>`:`<div class="empty" style="padding:14px">還沒有紀錄</div>`;
+  h+=`<div class="sec"><span>設定</span></div><div class="capr"><span>資金</span>${[50,100,200,500].map(v=>B("cap",v*1e4,v+"萬",dt.cap===v*1e4)).join("")}</div><div class="capr"><span>手續費</span>${[[1,"沒折扣"],[.6,"6 折"],[.28,"2.8 折"]].map(([v,t])=>B("disc",v,t,dt.disc===v)).join("")}</div>
+   <div style="padding:8px 12px"><button data-dt="reset" data-v="1" class="chip">清除全部紀錄</button></div>
+   <div class="foot">假錢練習，不會真的下單。價格照證交所五檔掛單計算，約 5 秒更新一次。上面的股票按鈕只是成交量大、波動夠的股票，<b>不是推薦</b>。<br>App 關著時不會盯盤：再打開會用當天最高最低價補算停損停利，同時碰到時當作先停損。實際上有些股票不能當沖或不能先賣後買，請以券商為準。</div>`;
+  return h}
+let dtReset=0;
+function dtClick(k,v){
+  if(k==="go")return dtOrder();if(k==="exit")return dtExit(+v);
+  if(k==="reset"){if(Date.now()-dtReset>4000){dtReset=Date.now();return toast("再按一次就會清除全部紀錄")}dt=Object.assign({},DT0,{pos:[],log:[],cap:dt.cap,disc:dt.disc});saveDt();return renderOv()}
+  if((k==="cap"||k==="disc")&&dt.pos.length)return toast("有部位時不能改");
+  dt[k]=k==="sel"?v:+v;if(k==="sel"||k==="side"||k==="sp"){if(k==="sel")dt.lots=1;const a=dtPlan();if(a)dt.lots=Math.max(1,a.rec)}
+  saveDt();renderOv();if(k==="sel")refreshRT()}
+document.addEventListener("click",e=>{const b=e.target.closest&&e.target.closest("[data-dt]");if(b&&ovKind==="dt")dtClick(b.dataset.dt,b.dataset.v)});
+// 這頁開著（或手上有部位）時每 5 秒更新一次
+setInterval(()=>{if(!document.hidden&&(ovKind==="dt"||dt.pos.length)&&dtMin()>=540&&dtMin()<=812)refreshRT()},5000);
 
 /* ===== 子頁（彈出） ===== */
 let ovKind=null,ovArg=null;
@@ -1302,6 +1417,9 @@ let mopsMine=false,searchQ="";
 function renderOv(){
   const T=$("ovT"),B=$("ovBody");$("ovR").innerHTML="";
   if(ovKind==="stock")return renderStock();
+  if(ovKind==="dt"){T.innerHTML="模擬當沖";const ae=document.activeElement;if(ae&&ae.id==="dtq")return;
+    if(dt.pos.some(p=>p.d!==dtYmd())&&Date.now()-(window._dtS||0)>60000){window._dtS=Date.now();dtSettle()}
+    B.innerHTML=dtHTML();$("dtq").oninput=e=>{const v=e.target.value.trim();if(/^\d{4}$/.test(v)){e.target.blur();dtClick("sel",v)}};return}
   if(ovKind==="gran"){T.innerHTML="葛蘭碧八大法則";B.innerHTML=granOvHTML();return}
   if(ovKind==="search"){
     const g=curGroup()||groups[0];T.innerHTML="加入自選";
@@ -1609,21 +1727,21 @@ document.addEventListener("touchend",()=>{touching=false;scrollAt=Date.now()},{p
 document.addEventListener("touchcancel",()=>{touching=false},{passive:true,capture:true});
 document.addEventListener("scroll",e=>{if(e.target&&e.target.classList&&e.target.classList.contains("main"))scrollAt=Date.now()},{passive:true,capture:true});
 function keepScroll(fn){const el=ovKind?$("ovBody"):$("main"),y=el?el.scrollTop:0;fn();if(el&&el.scrollTop!==y)el.scrollTop=y}
-function rerender(){checkAlerts();const ae=document.activeElement;if(ae&&ae.tagName==="INPUT"&&$("ov").contains(ae))return;
+function rerender(){checkAlerts();dtTick();const ae=document.activeElement;if(ae&&ae.tagName==="INPUT"&&$("ov").contains(ae))return;
   if(kFull)return drawK(); // 全螢幕 K 線只更新圖
   if(busyScroll()){if(!rrPending){rrPending=true;const w=()=>{if(busyScroll())return setTimeout(w,250);rrPending=false;rerender()};setTimeout(w,250)}return}
-  keepScroll(()=>{if(!ovKind)render();else if(ovKind==="stock")renderStock()})}
+  keepScroll(()=>{if(!ovKind)render();else if(ovKind==="stock")renderStock();else if(ovKind==="dt")renderOv()})}
 let rtBusyAt=0;
 let rtSig="",rtAgain=false;
 function rtCodes(){
   const g=curGroup(),lb=lowbase?lbView():null;
-  const codes=tab==="watch"?(g?g.codes:gSel==="h:"?Object.keys(holds):presetCodes(gSel).slice(0,40)):
+  const codes=ovKind==="dt"?(dt.sel?[dt.sel]:[]):tab==="watch"?(g?g.codes:gSel==="h:"?Object.keys(holds):presetCodes(gSel).slice(0,40)):
     tab==="pick"?(lb?(lb[LBV]||lb.all).slice(0,40).map(x=>x.c):[]):
     tab==="rise"?riseList().slice(0,60).map(z=>z[0].c):
     tab==="ai"?(aiD?aiD.items.slice(0,60).map(x=>x.c):[]):
     tab==="suggest"?(()=>{const L=sugList();return (L[SGV]||L.s).slice(0,40).map(z=>z[0].c)})():
     groups[0].codes.slice(0,8).concat(lb?lb.sig.slice(0,5).map(x=>x.c):[]);
-  const all=codes.concat(ovKind==="stock"?[ovArg]:[],alerts.filter(a=>a.on).map(a=>a.c),Object.keys(holds));
+  const all=codes.concat(ovKind==="stock"?[ovArg]:[],alerts.filter(a=>a.on).map(a=>a.c),Object.keys(holds),dt.pos.map(p=>p.c));
   return [...new Set(all)];
 }
 async function refreshRT(){
@@ -1649,7 +1767,7 @@ const LD={ai:loadAI,gran:loadGran,fund:loadFund,brk:loadBrk,daily:loadDaily,info
 const HAS={ai:()=>aiD,gran:()=>granD,fund:()=>fund.date,brk:()=>brkD,daily:()=>daily.rows,info:()=>info.rows,news:()=>news.length,mops:()=>mops.length,flows:()=>flows,insti:()=>insti.m,marginS:()=>Object.keys(marginS).length};
 const PUT={ai:v=>aiD=v,gran:v=>granD=v,fund:v=>fund=v,brk:v=>brkD=v,daily:v=>daily=v,info:v=>info=v,news:v=>news=v,mops:v=>mops=v,flows:v=>flows=v,insti:v=>insti=v,marginS:v=>marginS=v};
 const TABN={suggest:["ai","gran","flows"],ai:["ai"],rise:["brk"],watch:["daily"],market:["daily","info","flows"]};
-const OVN={stock:["fund","gran","insti","marginS","info","daily","news","mops"],search:["daily","info"],ind:["info","daily"],indlist:["info","daily"],newlist:["info","daily"],otchist:["info"],news:["news"],mops:["mops","info"],gran:["gran"],alerts:["daily"],status:Object.keys(LD)};
+const OVN={stock:["fund","gran","insti","marginS","info","daily","news","mops"],search:["daily","info"],ind:["info","daily"],indlist:["info","daily"],newlist:["info","daily"],otchist:["info"],news:["news"],mops:["mops","info"],gran:["gran"],dt:["daily"],alerts:["daily"],status:Object.keys(LD)};
 const ldAt={},ldRun={};
 function hydrate(k){if(HAS[k]())return;const c=store.get("c_"+k,null);if(c&&c.v)try{PUT[k](c.v)}catch(e){}}
 function redraw(){if(ovKind&&ovKind!=="stock"){if(OVN[ovKind])keepScroll(renderOv)}else rerender()}

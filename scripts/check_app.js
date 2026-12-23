@@ -76,7 +76,7 @@ function rec(name, ok, detail = "") { steps.push({ name, ok, detail }); console.
     rec("首頁：加權指／櫃買指／台指近", m.filter(x => x !== "—").length === 3, m.join("、"));
     const nav = await p.$$eval("nav button", e => e.map(x => x.innerText.trim())); rec("底部選單", nav.length === 3, nav.join("｜"));
     await shot("首頁"); await home();
-    const tiles = await count(".mgrid [data-tile]"); rec("更多：功能按鈕", tiles === 15, tiles + " 個");
+    const tiles = await count(".mgrid [data-tile]"); rec("更多：功能按鈕", tiles === 16, tiles + " 個");
   });
 
   await step("指數行情", async () => {
