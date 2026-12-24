@@ -12,6 +12,7 @@ on:
     branches: [main]
     paths:
       - scripts/build_lowbase.py
+      - scripts/net.py
       - scripts/build_fund.py
       - scripts/build_adjust.py
       - scripts/build_margin.py

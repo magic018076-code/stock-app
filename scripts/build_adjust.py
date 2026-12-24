@@ -12,7 +12,7 @@
 - 櫃買中心 除權除息計算結果 exDailyQ（上櫃，半年一抓）
 歷年資料抓過就存在 cache/exr.json.gz，之後每次只補最近 2 個月。
 """
-import gzip, json, os, re, time, datetime as dt, urllib.request
+import gzip, json, os, re, time, datetime as dt
 
 UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130 Mobile Safari/537.36"
 EXR = "cache/exr.json.gz"
@@ -20,15 +20,8 @@ TW = dt.timezone(dt.timedelta(hours=8))
 
 
 def getj(url):
-    for i in range(2):
-        try:
-            req = urllib.request.Request(url, headers={"User-Agent": UA})
-            with urllib.request.urlopen(req, timeout=40) as r:
-                return json.loads(r.read().decode("utf-8"))
-        except Exception as e:
-            print("  retry", url[-60:], e, flush=True)
-            time.sleep(15)
-    return None
+    import net
+    return net.getj(url, 2, 40, 15)
 
 
 def n(v):
