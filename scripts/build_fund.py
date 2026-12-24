@@ -8,35 +8,15 @@
 另外把每檔的營收歷史交給 K 線檔（rv 欄位）
 任何一部分失敗都不會讓整個計算中斷。
 """
-import gzip, json, os, re, time, datetime as dt, urllib.request
+import gzip, json, os, re, time, datetime as dt
 
 UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130 Mobile Safari/537.36"
+from net import raw, getj, last
+
 TW = dt.timezone(dt.timedelta(hours=8))
 SLEEP = 2.2
 INSTI = "cache/insti.json.gz"
 REV = "cache/rev.json.gz"
-
-
-def raw(url, tries=3, timeout=60):
-    for i in range(tries):
-        try:
-            req = urllib.request.Request(url, headers={"User-Agent": UA})
-            with urllib.request.urlopen(req, timeout=timeout) as r:
-                return r.read()
-        except Exception as e:
-            print("  retry", i + 1, url[-70:], e, flush=True)
-            time.sleep(10 * (i + 1))
-    return None
-
-
-def getj(url, tries=3, timeout=60):
-    b = raw(url, tries, timeout)
-    if b is None:
-        return None
-    try:
-        return json.loads(b.decode("utf-8"))
-    except Exception:
-        return None
 
 
 def n(v):
@@ -81,7 +61,7 @@ def fetch_val():
         c = str(pick(r, "Code", "證券代號") or "").strip()
         if c:
             out[c] = [n(pick(r, "PEratio", "本益比")), n(pick(r, "DividendYield", "殖利率")), n(pick(r, "PBratio", "股價淨值比"))]
-    for r in getj("https://www.tpex.org.tw/openapi/v1/tpex_mainboard_peratio_analysis") or []:
+    for r in last("tpex_pe", getj("https://www.tpex.org.tw/openapi/v1/tpex_mainboard_peratio_analysis")) or []:
         c = str(pick(r, "SecuritiesCompanyCode", "股票代號", "代號") or "").strip()
         if c:
             out[c] = [n(pick(r, "PriceEarningRatio", "本益比")), n(pick(r, "YieldRatio", "殖利率")), n(pick(r, "PriceBookRatio", "淨值比"))]

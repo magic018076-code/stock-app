@@ -6,7 +6,8 @@
 盤整長度的定義：從最近一個交易日往回推，收盤價的（最高－最低）／最低 一直維持在 X% 以內的交易日數。
 X 分別算 10、15、20、25、30%，App 端再讓使用者挑。
 """
-import gzip, json, os, re, sys, time, datetime as dt, urllib.request, urllib.error
+import gzip, json, os, re, sys, threading, time, datetime as dt, urllib.request, urllib.error
+import net
 
 UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130 Mobile Safari/537.36"
 HIST = "cache/hist.json.gz"
@@ -18,18 +19,12 @@ THRESH = [10, 15, 20, 25, 30]
 
 TW = dt.timezone(dt.timedelta(hours=8))
 today = dt.datetime.now(TW).date()
+TPEX_SECS = int(os.environ.get("TPEX_SECS", "420"))   # 最近的日行情最多持續重試幾秒
+LAST_DAY = {}            # 最近一個交易日的股票清單（備援來源要用）
 
 
 def get(url, tries=3):
-    for i in range(tries):
-        try:
-            req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "application/json"})
-            with urllib.request.urlopen(req, timeout=60) as r:
-                return json.loads(r.read().decode("utf-8"))
-        except Exception as e:  # 被擋或暫時錯誤：等一下再試
-            print("  retry", i + 1, url[-60:], e, flush=True)
-            time.sleep(15 * (i + 1))
-    return None
+    return net.getj(url, tries, 60, 15)
 
 
 def n(v):
@@ -81,15 +76,20 @@ def fetch_twse(d):
     return out
 
 
-def fetch_tpex(d):
-    j = get(f"https://www.tpex.org.tw/www/zh-tw/afterTrading/dailyQuotes?date={d:%Y/%m/%d}&id=&response=json")
-    if j is None:
+APPROX = set()      # 成交量還不是完整版的日期（用小檔或備援抓的），晚上要用大檔補正
+
+
+def parse_tpex(j, d):
+    """櫃買中心日行情（大檔、小檔欄位名稱略有不同）；格式不對或日期不符回傳 None，還沒公布回傳 {}"""
+    if not isinstance(j, dict):
         return None
-    t = (j.get("tables") or [{}])[0]
+    t = (j.get("tables") or [{}])[0] or {}
+    if t.get("data") and t.get("date") and re.findall(r"\d+", str(t["date"])) != [str(d.year - 1911), f"{d:%m}", f"{d:%d}"]:
+        return None
     out = {}
-    f = t.get("fields")
+    f = [re.sub(r"\s", "", str(x)) for x in t.get("fields") or []]
     ic, io, ih, il, iv = col(f, ["收盤"], 2), col(f, ["開盤"], 4), col(f, ["最高"], 5), col(f, ["最低"], 6), col(f, ["成交股數"], 8)
-    for r in t.get("data", []):
+    for r in t.get("data") or []:
         c = str(r[0]).strip()
         if not okcode(c) or len(r) <= max(iv, io, ih, il, ic):
             continue
@@ -97,6 +97,74 @@ def fetch_tpex(d):
         if cl is None:
             continue
         out[c] = [str(r[1]).strip(), "O", o or cl, h or cl, l or cl, cl, round((v or 0) / 1000)]
+    return out
+
+
+TPEX = "https://www.tpex.org.tw/www/zh-tw/afterTrading/"
+
+
+def fetch_tpex(d, full=False):
+    """大檔 dailyQuotes（2MB，含權證，成交量含零股）常傳到一半斷線；小檔 otc?type=EW（150KB，只有股票）價格完全相同、
+    成交量少了零股。最近幾天的資料兩個一起抓，大檔抓不到就先用小檔，晚上 recheck 再用大檔補正成交量。"""
+    big, small = TPEX + f"dailyQuotes?date={d:%Y/%m/%d}&id=&response=json", TPEX + f"otc?date={d:%Y/%m/%d}&type=EW&id=&response=json"
+    if full or (today - d).days > 3:
+        return parse_tpex(net.getj(big, 3, 60, 15), d)
+    got = {}
+
+    def one(k, url):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": UA})
+            with urllib.request.urlopen(req, timeout=30) as r:
+                v = parse_tpex(json.loads(r.read().decode("utf-8")), d)
+            if v is not None and (v or k not in got):
+                got[k] = v
+        except Exception as e:
+            print(f"  櫃買{'大' if k == 'big' else '小'}檔 {d}：{e}", flush=True)
+
+    t0 = time.time()
+    while time.time() - t0 < TPEX_SECS:
+        th = {k: threading.Thread(target=one, args=(k, u), daemon=True) for k, u in (("big", big), ("small", small))}
+        for x in th.values():
+            x.start()
+        t1 = time.time()
+        while time.time() - t1 < 45 and any(x.is_alive() for x in th.values()):
+            if got.get("big") or (got.get("small") and time.time() - t1 > 25):
+                break
+            time.sleep(.2)
+        if got.get("big"):
+            return got["big"]
+        if got.get("small"):
+            APPROX.add(d.isoformat())
+            print(f"  {d} 櫃買大檔抓不到，先用小檔（{len(got['small'])} 檔，價格相同、成交量不含零股）", flush=True)
+            return got["small"]
+        if len(got) == 2:       # 兩個都有回應但沒有資料：還沒公布或休市
+            return {}
+        time.sleep(5)
+    if got:
+        return {}
+    return fetch_cnyes(d) if d == today else None
+
+
+def fetch_cnyes(d):
+    """櫃買中心整個連不上時的最後備援：鉅亨網今天的收盤價（已核對：收盤後價格與官方相同，成交量不含零股）"""
+    h = LAST_DAY
+    codes = [c for c, r in h.items() if r[1] == "O"]
+    if len(codes) < 500 or dt.datetime.now(TW).strftime("%H%M") < "1430":
+        return None
+    out = {}
+    for i in range(0, len(codes), 80):
+        j = net.getj("https://ws.api.cnyes.com/ws/api/v1/quote/quotes/" + ",".join(f"TWS:{c}:STOCK" for c in codes[i:i + 80]), 3, 20, 3)
+        for m in (j or {}).get("data") or []:
+            c, ts = str(m.get("0", "")).split(":")[1:2], m.get("200007")
+            if not c or not ts or dt.datetime.fromtimestamp(ts, TW).date() != d:
+                continue        # 今天沒有成交
+            cl, o, hi, lo, v = (n(m.get(k)) for k in ("6", "19", "12", "13", "800001"))
+            if cl and v:
+                out[c[0]] = [h[c[0]][0], "O", o or cl, hi or cl, lo or cl, cl, round(v)]
+    print(f"  {d} 櫃買中心連不上，改用鉅亨網：{len(out)}／{len(codes)} 檔", flush=True)
+    if len(out) < len(codes) * .85:
+        return None             # 不完整就不要用
+    APPROX.add(d.isoformat())
     return out
 
 
@@ -133,7 +201,7 @@ def recheck(h):
     for k in todo:
         d = dt.date.fromisoformat(k)
         a = fetch_twse(d); time.sleep(SLEEP)
-        b = fetch_tpex(d); time.sleep(SLEEP)
+        b = fetch_tpex(d, full=True); time.sleep(SLEEP)
         if not a or not b:
             print(" ", k, "定案重抓失敗，保留原資料，下次再試", flush=True)
             continue
@@ -156,6 +224,8 @@ def update(h):
         want.append(d)
     print(f"需要補 {len(want)} 天", flush=True)
     fetched = 0
+    if h["days"]:
+        LAST_DAY.update(h["days"][max(h["days"])])
     for d in want:  # 新的日期先抓
         if fetched + 2 > MAX_FETCH:
             print("本次請求數到上限，下次再補", flush=True)
@@ -182,7 +252,7 @@ def update(h):
             print(" ", k, "只有", "上市" if a else "上櫃", "有資料（舊資料缺漏，先用單一市場）", flush=True)
         a.update(b)
         h["days"][k] = a
-        if settled(k):
+        if settled(k) and k not in APPROX:
             h.setdefault("final", []).append(k)
         print(" ", k, len(a), "檔", flush=True)
         if fetched % 400 == 0:
@@ -259,7 +329,7 @@ def fetch_warn():
     for url, why in (("https://openapi.twse.com.tw/v1/announcement/punish", "處置股"),
                      ("https://www.tpex.org.tw/openapi/v1/tpex_disposal_information", "處置股")):
         try:
-            j = get(url, tries=2)
+            j = net.last("warn_" + url.split("/")[2], get(url, tries=2))     # 抓不到就沿用上一次的，避免處置股混進推薦
             n0 = len(out)
             for r in j or []:
                 for k, v in r.items():
@@ -275,12 +345,12 @@ def fetch_warn():
 def fetch_industry():
     """上市、上櫃公司的產業別代碼（App 用來分科技股／傳產股／金融股）"""
     out = {}
-    j = get("https://openapi.twse.com.tw/v1/opendata/t187ap03_L")
+    j = net.last("ind_twse", get("https://openapi.twse.com.tw/v1/opendata/t187ap03_L"))
     for r in j or []:
         c, ic = str(r.get("公司代號", "")).strip(), str(r.get("產業別", "")).strip()
         if c and ic:
             out[c] = ic.zfill(2)
-    j = get("https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap03_O")
+    j = net.last("ind_tpex", get("https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap03_O"))
     for r in j or []:
         c, ic = str(r.get("SecuritiesCompanyCode", "")).strip(), str(r.get("SecuritiesIndustryCode", "")).strip()
         if c and ic:
