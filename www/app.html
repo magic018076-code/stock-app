@@ -293,7 +293,7 @@ function openUrl(u){try{if(window.Capacitor&&Capacitor.Plugins.Browser){Capacito
 const IND={"01":"水泥","02":"食品","03":"塑膠","04":"紡織纖維","05":"電機機械","06":"電器電纜","08":"玻璃陶瓷","09":"造紙","10":"鋼鐵","11":"橡膠","12":"汽車","14":"建材營造","15":"航運","16":"觀光餐旅","17":"金融保險","18":"貿易百貨","19":"綜合","20":"其他","21":"化學","22":"生技醫療","23":"油電燃氣","24":"半導體","25":"電腦及週邊","26":"光電","27":"通信網路","28":"電子零組件","29":"電子通路","30":"資訊服務","31":"其他電子","32":"文化創意","33":"農業科技","34":"電子商務","35":"綠能環保","36":"數位雲端","37":"運動休閒","38":"居家生活","80":"管理股票","91":"存託憑證"};
 const indName=v=>{v=String(v??"").trim();if(!v)return"";return IND[v.padStart(2,"0")]||v};
 
-const UI_V=70; // 介面版本，要和 ota.json 一致
+const UI_V=71; // 介面版本，要和 ota.json 一致
 /* ===== 狀態 ===== */
 let S=Object.assign({swap:false,auto:true,int:10,fs:"m"},store.get("settings",{}));
 if(S.int===20&&!S.intSet)S.int=10; // 舊預設 20 秒改成 10 秒（使用者自己選過的不動）
@@ -745,7 +745,7 @@ function sugOf(x){
 function sugAI(x){
   const r=rt[x.c],lv=r&&!r.stale&&isFinite(r.z),px=lv?r.z:x.px,stop=rTick(x.stop),tgt=x.tgt?rTick(x.tgt,1):null,nc=rTick(x.nc);
   // 盤中狀態：跌破停損價就取消；高於不追價就不追
-  const st=limDown(x)?["今日跌停，不買","#25d925",3]:lv&&px<=stop?["已跌破停損價，取消","#25d925",3]:lv&&px>nc?["已高於不追價，不追","#999",2]:lv?["價位可進場","#ffb020",0]:["明日開盤進場","#7fb3ff",1];
+  const st=limDown(x)?["今日跌停，不買","#25d925",3]:lv&&px<=stop?["已跌破停損價，取消","#25d925",3]:lv&&px>nc?["已高於不追價，不追","#999",2]:lv?["價位可進場","#ffb020",0]:["下個交易日開盤買","#7fb3ff",1];
   const risk=x.px-stop,cap=(S.cap||100)*1e4,rk=riskPct(),lots=risk>0?Math.floor(cap*rk/(risk*1000)):0,sh=risk>0?Math.floor(cap*rk/risk):0;
   return {px,stop,tgt,nc,st,lots,sh,cost:lots*x.px*1000,up:tgt?(tgt/x.px-1)*100:null,dn:(stop/x.px-1)*100,rr:tgt?(tgt-x.px)/risk:null,atrp:x.atr/x.px*100};
 }
@@ -755,9 +755,19 @@ function sugList(){
   for(const k in o)o[k].sort((p,q)=>(p[1].st[2]>=2)-(q[1].st[2]>=2)||q[0].raw-p[0].raw); // 取消的排到最後
   return o;
 }
+// 買進順序：強烈建議 → 建議買進 → 觀察，同級依模型排名；已取消（跌停、破停損、超過不追價）的不排，後面的自動遞補。
+// 20 年回測（最多 10 檔）：照順序買年化 10.3%，同一份名單隨便挑的中位數 8.0%（60 次模擬贏 98%）；同產業限檔數、分天買都沒有比較好
+const BUYN=10;
+function buyOrder(){const m={};let n=0;if(!aiD)return m;
+  for(const t of ["s","b","w"])aiD.items.filter(x=>x.tier===t).map(x=>[x,sugAI(x)]).filter(z=>z[1].st[2]<2).sort((p,q)=>q[0].raw-p[0].raw).forEach(z=>{m[z[0].c]=++n});
+  return m}
+function orderBox(od){const T=aiD.items.filter(x=>od[x.c]&&od[x.c]<=BUYN);if(!T.length)return "";
+  const e=T.filter(x=>+x.ic>=24&&+x.ic<=31).length,sum=T.reduce((a,x)=>{const v=sugAI(x);return a+(v.lots>0?v.lots*1000:v.sh)*x.px},0)/1e4;
+  return `<div class="foot" style="padding:8px 12px;border-bottom:1px solid var(--line)"><b style="color:#ffd27a">照 1、2、3 的順序買，最多 ${BUYN} 檔。</b>前 ${T.length} 檔全買約 ${F(sum,0)} 萬，占資金 ${F(sum/(S.cap||100)*100,0)}%。${e>=6?`<br><span style="color:#ff9b7a">⚠ 其中 ${e} 檔是電子股，大跌時會一起跌，停損一定要守。</span>`:""}<br>已經有持股時，只補到 ${BUYN} 檔為止。20 年回測（已扣成本）：照順序買年化 10.3%，隨便挑約 8.0%，不代表未來。</div>`}
+let sugOd={};
 function sugCard([x,v]){
   const r=rt[x.c],lv=r&&!r.stale&&isFinite(r.pct),ch=lv?r.pct:x.ch,k=ch>0?"up":ch<0?"down":"flat",d=p=>F(p,pxD(p)),ind=(x.ic&&IND[x.ic])||"",off=v.st[2]>=2;
-  return `<div class="lc sg" data-code="${x.c}" style="${off?"opacity:.55":""}"><div class="r1"><span class="scb" style="background:${aiCol(x.ai)}">${x.ai}</span><b>${esc(x.n)}</b><span class="cd">${x.c}${ind?"・"+esc(ind):""}</span><span class="px ${k}">${d(v.px)}</span><span class="pc ${k}">${ch>0?"+":""}${F(ch,2)}%</span></div>
+  return `<div class="lc sg" data-code="${x.c}" style="${off?"opacity:.55":""}"><div class="r1"><span class="scb" style="background:${!sugOd[x.c]?"#333":sugOd[x.c]<=BUYN?"#e8322a":"#555"}">${sugOd[x.c]||"—"}</span><b>${esc(x.n)}</b><span class="cd">${x.c}${ind?"・"+esc(ind):""}</span><span class="px ${k}">${d(v.px)}</span><span class="pc ${k}">${ch>0?"+":""}${F(ch,2)}%</span></div>
    <div class="sgs"><span class="aib" style="border-color:${v.st[1]};color:${v.st[1]};margin:0">${v.st[0]}</span><span>開盤買進，高於 <b>${d(v.nc)}</b> 不追</span></div>
    <div class="sgg" style="grid-template-columns:repeat(${v.tgt?4:3},1fr)"><div><span>參考價</span><b>${d(x.px)}</b></div><div><span>停損 ${F(v.dn,0)}%</span><b class="down">${d(v.stop)}</b></div>${v.tgt?`<div><span>目標 +${F(v.up,0)}%</span><b class="up">${d(v.tgt)}</b></div>`:""}<div><span>${S.cap||100} 萬資金買</span><b>${v.lots>0?v.lots+" 張":fmtC(v.sh,0)+" 股"}（${F((v.lots>0?v.lots*1000:v.sh)*x.px/1e4,1)}萬）</b></div></div>
    ${sugMore(x)}</div>`;
@@ -884,8 +894,9 @@ function renderSuggest(){
    <div class="foot" style="padding:0 12px 8px">最多同時 10 檔・每檔最多賠總資金 ${riskPct()*100}%${crashOn()?"（急跌警示，已減半）":smallOnly()?"（小量，已減半）":""}・跌破停損就賣・最多抱 ${P.hold||20} 天</div>`;
   h+=chips("sgc",SGC);
   h+=`<div class="sec"><span>${SGV==="s"?"今日排名前 3%":SGV==="b"?"排名 3～6%":"排名 6～12%"}・${cur.length} 檔</span><span>依 ${esc(aiD.date.slice(5))} 收盤</span></div>`;
+  sugOd=buyOrder();if(go&&SGV!=="w")h+=orderBox(sugOd);
   if(!go)h+=`<div class="foot" style="color:${SI[1]};padding:8px 12px;border-bottom:1px solid var(--line)"><b>${SI[0]}：今天不建議進場。</b>下面的名單只是「如果要買，模型排名最高的股票」，請等綠燈或黃燈再動作。</div>`;
-  h+=`<div style="${go?"":"opacity:.5"}">`+(cur.slice(0,80).map(sugCard).join("")||`<div class="empty">今天這一級沒有符合的股票<br><br>可以切換其他分級看看</div>`)+`</div>`;
+  h+=`<div style="${go?"":"opacity:.5"}">`+(cur.slice(0,80).map((z,i,A)=>(go&&i&&sugOd[z[0].c]>BUYN&&sugOd[A[i-1][0].c]<=BUYN?`<div class="sec"><span>以下是候補：前面買不到才遞補</span></div>`:"")+sugCard(z)).join("")||`<div class="empty">今天這一級沒有符合的股票<br><br>可以切換其他分級看看</div>`)+`</div>`;
   if((aiD.skip||[]).length)h+=`<details class="btbox"><summary>🚫 排名夠前面但今天不推薦：${aiD.skip.length} 檔</summary>${aiD.skip.map(z=>`<div class="li" data-code="${z[0]}"><div class="l">${esc(z[1])} <small>${z[0]}</small></div><div class="r">${esc(z[2])}</div></div>`).join("")}<div class="foot" style="padding:6px 0 0">外資短期大買或離季線太近的低檔股，歷史上同一天比名單裡其他股票差，所以先不推薦。</div></details>`;
   h+=`<div class="sec"><span>想了解更多</span></div>`+ex;
   h+=`<div class="foot">名單依最近一個交易日收盤後的資料計算，適用於下一個交易日。盤中會即時標示「可進場／已高於不追價／已跌破停損價」。<br><b style="color:#ffd27a">依公開資料以統計模型計算，僅供參考，不構成投資建議；買賣請自行判斷並控制風險。</b></div>`;
@@ -909,7 +920,7 @@ function brkTags(x){const t=[];if(x.vr>=1.5)t.push(["量 "+F(x.vr,1)+" 倍",""])
   return t.length?`<div class="tags">${t.map(z=>`<span class="tg">${z[0]}</span>`).join("")}</div>`:""}
 function brkCardToday(x){
   const d=p=>F(p,pxD(p)),stop=rTick(x.stop),nc=rTick(x.nc),[hd,px,lv]=brkHead(x,"突破","#e8322a");
-  const st=x.warn?["處置股，不買","#ff5a4a",3]:lv&&px<=stop?["已跌破停損價，取消","#25d925",3]:lv&&px>nc?["已高於不追價，不追","#999",2]:lv&&px<x.hi?["跌回新高價之下，先觀察","#999",1]:lv?["價位可進場","#ffb020",0]:["明日開盤進場","#7fb3ff",0];
+  const st=x.warn?["處置股，不買","#ff5a4a",3]:lv&&px<=stop?["已跌破停損價，取消","#25d925",3]:lv&&px>nc?["已高於不追價，不追","#999",2]:lv&&px<x.hi?["跌回新高價之下，先觀察","#999",1]:lv?["價位可進場","#ffb020",0]:["下個交易日開盤買","#7fb3ff",0];
   return `<div class="lc" data-code="${x.c}" style="${st[2]>=2?"opacity:.55":""}">${hd}
    <div class="sgs"><span class="aib" style="border-color:${st[1]};color:${st[1]};margin:0">${st[0]}</span><span>開盤買進，高於 <b>${d(nc)}</b> 不追</span></div>
    <div class="sgg" style="grid-template-columns:1fr 1fr 1fr 1fr"><div><span>突破價</span><b>${d(x.hi)}</b></div><div><span>收盤</span><b>${d(x.px)}</b></div><div><span>停損 ${F((stop/x.px-1)*100,0)}%</span><b class="down">${d(stop)}</b></div><div><span>最多抱</span><b>${brkD.plan&&brkD.plan.hold||60} 天</b></div></div>
