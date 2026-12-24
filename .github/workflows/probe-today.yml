@@ -1,0 +1,22 @@
+name: probe-today
+on: {push: {branches: [probe-net]}}
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy: {fail-fast: false, matrix: {n: [1, 2, 3, 4]}}
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cat > scripts/p.py <<'P'
+          import time,json,urllib.request as U,build_lowbase as L,build_fund as B,build_margin as M,datetime as dt
+          D=json.load(U.urlopen("https://raw.githubusercontent.com/magic018076-code/stock-app/data/daily.json"))["rows"]
+          d=dt.date(2026,12,24); L.today=d
+          t=time.time(); r=L.fetch_tpex(d) or {}; print("行情",len(r),"補正" if L.APPROX else "完整","%.0f秒"%(time.time()-t),"收盤不符",sum(1 for c,x in r.items() if c in D and x[5]!=D[c][2]),flush=True)
+          L.LAST_DAY.update(r); t=time.time(); c=L.fetch_cnyes(d) or {}; print("鉅亨",len(c),"%.0f秒"%(time.time()-t),"收盤不符",[(k,x[5],r[k][5]) for k,x in c.items() if x[5]!=r[k][5]][:5],flush=True)
+          for n,f in (("法人",B.fetch_insti_day),("融資",M.fetch_day)):
+              t=time.time()
+              try: print(n,len(f("2026-12-24")),"%.0f秒"%(time.time()-t),flush=True)
+              except Exception as e: print(n,"失敗",e,flush=True)
+          P
+          cd scripts && python3 p.py
