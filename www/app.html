@@ -264,7 +264,7 @@ function toast(m){const t=$("toast");t.textContent=m;t.classList.add("on");clear
 function withTO(p,ms){return Promise.race([p,new Promise((_,rej)=>setTimeout(()=>rej(new Error("逾時")),ms))])}
 // 在手機上 App 是用 Android 原生連線，預設會用「Dalvik」當識別名稱，證交所防火牆可能擋掉，所以明確表明是手機瀏覽器
 const UA="Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36";
-function hdrs(url,extra){const h=Object.assign({Accept:"application/json, text/plain, */*","Accept-Language":"zh-TW,zh;q=0.9"},extra||{});
+function hdrs(url,extra){const h=Object.assign({Accept:/api\.github\.com/.test(url)?"application/vnd.github.raw+json":"application/json, text/plain, */*","Accept-Language":"zh-TW,zh;q=0.9"},extra||{});
   if(window.Capacitor&&Capacitor.isNativePlatform&&Capacitor.isNativePlatform()){h["User-Agent"]=UA;
     if(/mis\.twse\.com\.tw/.test(url))h.Referer="https://mis.twse.com.tw/stock/index.jsp";
     else if(/twse\.com\.tw/.test(url))h.Referer="https://www.twse.com.tw/";
@@ -279,7 +279,11 @@ async function nativeReq(url,method,body,ms){
   let j=r.data;if(typeof j==="string"){j=j.trim();if(!/^[\[{"]/.test(j))throw new Error("回傳不是資料（"+j.slice(0,40).replace(/\s+/g," ")+"）");j=JSON.parse(j);if(typeof j==="string")j=JSON.parse(j)}
   return j;
 }
-async function getJSON(url,ms){ms=ms||(/tpex\.org\.tw\/openapi/.test(url)?40000:20000);   // 櫃買中心開放資料常超過 20 秒
+async function getJSON(url,ms){
+  const g=/^https:\/\/raw\.githubusercontent\.com\/([^/]+\/[^/]+)\/data\/([^?]+)/.exec(url);if(!g)return getJSON0(url,ms);
+  try{return await getJSON0(url,Math.min(ms||12000,12000))}catch(e){if(navigator.onLine===false||/HTTP 404/.test(e.message))throw e;
+    try{return await getJSON0(`https://api.github.com/repos/${g[1]}/contents/${g[2]}?ref=data`,15000)}catch(e2){throw e}}}
+async function getJSON0(url,ms){ms=ms||(/tpex\.org\.tw\/openapi/.test(url)?40000:20000);   // 櫃買中心開放資料常超過 20 秒
   if(NH()){try{return await nativeReq(url,"GET",null,ms)}catch(e){if(!/not implemented|not available/i.test(e.message))throw e}}
   netMode=netMode||"網頁";const r=await withTO(fetch(url,{headers:hdrs(url)}),ms);if(!r.ok)throw new Error("HTTP "+r.status);let j=await r.json();if(typeof j==="string")j=JSON.parse(j.trim());return j}
 async function postJSON(url,body,ms=15000){
@@ -289,7 +293,7 @@ function openUrl(u){try{if(window.Capacitor&&Capacitor.Plugins.Browser){Capacito
 const IND={"01":"水泥","02":"食品","03":"塑膠","04":"紡織纖維","05":"電機機械","06":"電器電纜","08":"玻璃陶瓷","09":"造紙","10":"鋼鐵","11":"橡膠","12":"汽車","14":"建材營造","15":"航運","16":"觀光餐旅","17":"金融保險","18":"貿易百貨","19":"綜合","20":"其他","21":"化學","22":"生技醫療","23":"油電燃氣","24":"半導體","25":"電腦及週邊","26":"光電","27":"通信網路","28":"電子零組件","29":"電子通路","30":"資訊服務","31":"其他電子","32":"文化創意","33":"農業科技","34":"電子商務","35":"綠能環保","36":"數位雲端","37":"運動休閒","38":"居家生活","80":"管理股票","91":"存託憑證"};
 const indName=v=>{v=String(v??"").trim();if(!v)return"";return IND[v.padStart(2,"0")]||v};
 
-const UI_V=69; // 介面版本，要和 ota.json 一致
+const UI_V=70; // 介面版本，要和 ota.json 一致
 /* ===== 狀態 ===== */
 let S=Object.assign({swap:false,auto:true,int:10,fs:"m"},store.get("settings",{}));
 if(S.int===20&&!S.intSet)S.int=10; // 舊預設 20 秒改成 10 秒（使用者自己選過的不動）
@@ -406,38 +410,81 @@ async function loadMops(force){
 let exMap=store.get("exMap",{}),rtInfo=null;
 // 連線失敗時在畫面上直接顯示原因（方便截圖回報）
 function errLine(){const bad=[["rt","即時報價"],["daily","收盤行情"],["info","公司資料"]].filter(([k])=>status[k]&&!status[k].ok);
+  const old=rtOkAt?Math.round((Date.now()-rtOkAt)/1000):null;
+  if(navigator.onLine===false)return `<div class="foot" style="color:#ff9b7a;border-bottom:1px solid var(--line)">⚠️ 手機目前沒有網路${rtInfo?"，顯示的是 "+rtInfo.at+" 的報價":""}，恢復後會自動重連</div>`;
+  if(old!==null&&old<45)for(let i=bad.length;i--;)if(bad[i][0]==="rt")bad.splice(i,1);   // 45 秒內有成功過，不算斷線
   return bad.length?`<div class="foot" style="color:#ff9b7a;border-bottom:1px solid var(--line)">⚠️ 連線失敗：${bad.map(([k,n])=>n+"（"+esc(status[k].err||"")+"）").join("；")}<br><small>連線方式：${netMode||(NH()?"原生":"網頁")}・介面 v${window.__OTA_V||UI_V}</small></div>`:""}
-const rtTag=()=>rtInfo?`即時 ${rtInfo.at}・連線 ${(rtInfo.ms/1000).toFixed(1)} 秒`:"";
+const rtTag=()=>rtInfo?`即時 ${rtInfo.at}・${rtSrc} ${(rtInfo.ms/1000).toFixed(1)} 秒`:"";
 const exOf=c=>{const m=(info.rows&&info.rows[c]&&info.rows[c][0])||(daily.rows&&daily.rows[c]&&daily.rows[c][1]);if(m)return m==="上櫃"?"otc":"tse";const x=lbItem(c);if(x)return x.m==="O"?"otc":"tse";return exMap[c]||""};
 const split=s=>String(s||"").split("_").filter(x=>x!=="").map(num);
+/* 即時報價：證交所（有五檔）＋鉅亨網備援（快、穩）。
+   證交所會限制請求次數，伺服器忙的時候單一請求也常等 8 秒以上，所以：
+   一次只送一個、至少間隔 4.5 秒、連續失敗就休息 15→30→60→120 秒；這段時間由鉅亨網供應報價。 */
+let misAt=0,misBusy=false,misFail=0,misUntil=0,rtOkAt=0,rtSrc="";
+const misReady=()=>!misBusy&&Date.now()>=misUntil&&Math.abs(Date.now()-misAt)>=4500;
+const RTIDX=["TWS:TSE01:INDEX","TWS:OTC01:INDEX"];
+// 較舊的報價不能蓋掉較新的；備援沒有五檔，保留證交所最後一次的五檔（bk＝收到的時間）
+function putQ(o,k,q){const a=o[k],same=a&&!a.stale&&String(a.d)===String(q.d);
+  if(same&&String(a.t||"")>String(q.t||"")){if(q.bk)Object.assign(a,{bp:q.bp,bs:q.bs,ap:q.ap,as:q.as,bk:q.bk});return}
+  if(same&&!q.bk&&a.bk)Object.assign(q,{bp:a.bp,bs:a.bs,ap:a.ap,as:a.as,bk:a.bk});
+  o[k]=q}
+function rtDone(src,ms){rtOkAt=Date.now();rtSrc=src;// 顯示報價本身的時間（不是抓取時間），備援偶爾會慢一點，要讓人看得出來
+  const T=[idx.tse,idx.otc,...Object.values(rt)].filter(q=>q&&!q.stale&&String(q.d)===today().replace(/-/g,"")&&/^\d\d:/.test(q.t||"")).map(q=>q.t).sort();
+  rtInfo={at:T.length?T[T.length-1]:tp().toISOString().slice(11,19),ms:Math.round(ms)};mark("rt",true)}
+async function misGet(keys){
+  misBusy=true;misAt=Date.now();const t0=performance.now();
+  try{
+    const j=await getJSON("https://mis.twse.com.tw/stock/api/getStockInfo.jsp?json=1&delay=0&ex_ch="+encodeURIComponent(keys.join("|"))+"&_="+Date.now(),7000),A=j&&j.msgArray||[];
+    if(!A.length)throw new Error(j&&j.rtmessage||"沒有資料");
+    let exNew=false;
+    for(const m of A){
+      if(m.c&&m.ex&&!exMap[m.c]){exMap[m.c]=m.ex;exNew=true}
+      const y=num(m.y),bp=split(m.b),bs=split(m.g),ap=split(m.a),as=split(m.f);
+      // 這一瞬間沒有成交時 z 是「-」：依序用最後成交、試撮、剛才的價格，最後才用買價，避免價格亂跳
+      let z=num(m.z);const old=rt[m.c];
+      if(!isFinite(z)&&m.trade)z=num(m.trade.z);if(!isFinite(z))z=num(m.pz);
+      if(!isFinite(z)&&old&&!old.stale&&String(old.d)===String(m.d))z=old.z;
+      if(!isFinite(z))z=bp[0]>0?bp[0]:y;
+      const q={n:m.n,z,y,o:num(m.o),h:num(m.h),l:num(m.l),v:num(m.v),u:num(m.u),w:num(m.w),t:m.t,d:m.d,ch:z-y,pct:(z-y)/y*100,bp,bs,ap,as,bk:Date.now()};
+      if(m.c==="t00")putQ(idx,"tse",q);else if(m.c==="o00")putQ(idx,"otc",q);else putQ(rt,m.c,q);
+    }
+    if(exNew)store.set("exMap",exMap);
+    misFail=0;rtDone("證交所",performance.now()-t0);return true;
+  }catch(e){misFail++;misUntil=Date.now()+[8,15,30,60,120][Math.min(misFail-1,4)]*1000;throw e}
+  finally{misBusy=false}
+}
+async function cnyGet(codes){
+  const t0=performance.now(),L=codes.map(c=>`TWS:${c}:STOCK`).concat(RTIDX),B=[];for(let i=0;i<L.length;i+=80)B.push(L.slice(i,i+80));
+  const R=await Promise.allSettled(B.map(b=>getJSON("https://ws.api.cnyes.com/ws/api/v1/quote/quotes/"+b.join(",")+"?_="+Date.now(),6000)));
+  let k=0,err="";
+  for(const r of R){if(r.status!=="fulfilled"){err=r.reason&&r.reason.message;continue}
+    for(const m of r.value.data||[]){
+      const id=String(m["0"]||"").split(":")[1],z=num(m["6"]),ch=num(m["11"]);if(!id||!isFinite(z)||!isFinite(ch))continue;
+      // 有些冷門股沒有成交時間，用今天的開盤時段判斷日期
+      const ss=(m["800003"]||[])[0],v=num(m["800001"]),sec=m["200007"]||(ss&&v>0&&Date.now()/1000>=ss[0]?ss[0]:0);if(!sec)continue;
+      const iso=new Date(sec*1000+8*3600e3).toISOString(),y=isFinite(num(m["21"]))?num(m["21"]):+(z-ch).toFixed(2),ix=/INDEX$/.test(m["0"]);
+      const q={n:ix?"":m["200009"],z,y,o:num(m["19"]),h:num(m["12"]),l:num(m["13"]),v:ix?NaN:v,u:num(m["75"]),w:num(m["76"]),t:iso.slice(11,19),d:iso.slice(0,10).replace(/-/g,""),ch,pct:y?ch/y*100:NaN,bp:[],bs:[],ap:[],as:[]};k++;
+      if(id==="TSE01")putQ(idx,"tse",q);else if(id==="OTC01")putQ(idx,"otc",q);else putQ(rt,id,q);
+    }}
+  if(!k)throw new Error(err||"備援沒有資料");
+  rtDone("備援",performance.now()-t0);return true;
+}
 async function loadRT(codes){
   const list=[...new Set(codes)].filter(Boolean);
-  // 不知道上市或上櫃的股票兩邊都查（只有一邊會有資料）
-  const keys=list.flatMap(c=>{const e=exOf(c);return e?[`${e}_${c}.tw`]:[`tse_${c}.tw`,`otc_${c}.tw`]});
-  // 指數單獨一批，不會被其他股票的查詢錯誤拖累
-  const batches=[["tse_t00.tw","otc_o00.tw"]];for(let i=0;i<keys.length;i+=40)batches.push(keys.slice(i,i+40));
-  // 所有批次同時送出，不再一批等一批
-  const t0=performance.now();
-  const one=(b,ms)=>getJSON("https://mis.twse.com.tw/stock/api/getStockInfo.jsp?json=1&delay=0&ex_ch="+encodeURIComponent(b.join("|"))+"&_="+Date.now(),ms);
-  const res=await Promise.allSettled(batches.map(b=>one(b,5000).catch(()=>one(b,6000))));   // 單一批失敗馬上補抓一次，不用等下一輪
-  if(!res.some(r=>r.status==="fulfilled")){const r0=res.find(r=>r.status==="rejected");throw new Error("證交所即時報價連線失敗："+(r0&&r0.reason&&r0.reason.message||""))}
-  let exNew=false;
-  for(const rr of res){if(rr.status!=="fulfilled")continue;const j=rr.value;
-    for(const m of j.msgArray||[]){
-      if(m.c&&m.ex&&!exMap[m.c]){exMap[m.c]=m.ex;exNew=true}
-      const y=num(m.y);let z=num(m.z);if(!isFinite(z))z=num(m.pz);
-      const bp=split(m.b),bs=split(m.g),ap=split(m.a),as=split(m.f);
-      if(!isFinite(z))z=bp[0]>0?bp[0]:y;
-      const q={n:m.n,z,y,o:num(m.o),h:num(m.h),l:num(m.l),v:num(m.v),u:num(m.u),w:num(m.w),t:m.t,d:m.d,ch:z-y,pct:(z-y)/y*100,bp,bs,ap,as};
-      if(m.c==="t00")idx.tse=q;else if(m.c==="o00")idx.otc=q;else rt[m.c]=q;
-    }
+  // 證交所每次只問最重要的一批（指數＋正在看的個股、部位、畫面最上面的股票），其餘交給備援
+  const first=[...new Set([ovKind==="stock"?ovArg:"",...dt.pos.map(p=>p.c),ovKind==="dt"?dt.sel:"",...list])].filter(c=>c&&list.includes(c)),keys=["tse_t00.tw","otc_o00.tw"];let n=0;
+  for(const c of first){const e=exOf(c),k=e?[`${e}_${c}.tw`]:[`tse_${c}.tw`,`otc_${c}.tw`];if(keys.length+k.length>42)break;keys.push(...k);n++}   // 不知道上市或上櫃的兩邊都查
+  const mis=misReady()?misGet(keys):null;
+  let ok=false,err="";
+  if(mis){const r=await Promise.race([mis.then(()=>1,e=>{err=e.message;return 0}),sleep(1200).then(()=>2)]);ok=r===1}
+  // 證交所全部供應到了就不用備援；太慢、失敗、或還有其他股票，就問備援
+  if(!ok||n<first.length){
+    try{await cnyGet(ok?first.slice(n):list);ok=true}
+    catch(e){if(!ok&&mis)ok=await mis.catch(()=>false);if(!ok)throw new Error((err?"證交所："+err+"；":"")+"備援："+e.message)}
   }
-  rtInfo={at:tp().toISOString().slice(11,19),ms:Math.round(performance.now()-t0)};
-  if(exNew)store.set("exMap",exMap);
+  if(mis)mis.then(()=>{if(rtSrc==="證交所")rerender()},()=>{});   // 證交所晚到的五檔，到了再補上
   if(idx.tse&&isFinite(idx.tse.z)&&!idx.tse.stale)store.set("idxSnap",idx);
-  mark("rt",true);
-  // 存一份快照，下次打開 App 立刻顯示
-  store.set("rtSnap",{at:Date.now(),rt,idx});
+  store.set("rtSnap",{at:Date.now(),rt,idx});   // 快照：下次打開立刻顯示
 }
 async function loadFut(mt,cid){
   const j=await postJSON("https://mis.taifex.com.tw/futures/api/getQuoteList",{MarketType:mt,SymbolType:"F",KindID:"1",CID:cid,ExpireMonth:"",RowSize:"全部",PageNo:"",SortColumn:"",AscDesc:"A"});
@@ -1296,8 +1343,12 @@ const dtLive=c=>{const r=rt[c];return r&&!r.stale&&isFinite(r.z)&&String(r.d)===
 const dtFee=a=>Math.max(20,Math.floor(a*.001425*dt.disc));
 // 損益：毛利、成本（買賣手續費＋當沖證交稅 0.15%）、淨利
 function dtPL(p,px){const q=p.qty*1000,inA=p.px*q,outA=px*q,sell=p.side>0?outA:inA,cost=dtFee(inA)+dtFee(outA)+Math.floor(sell*.0015),g=(outA-inA)*p.side;return {g,cost,net:g-cost}}
+// 可以拿來成交的報價：15 秒內的五檔，或 60 秒內的最新價
+const dtFresh=r=>!!r&&((r.bk&&Date.now()-r.bk<15000)||(()=>{const a=String(r.t||"").split(":").map(Number),n=tp();return a.length===3&&n.getUTCHours()*3600+n.getUTCMinutes()*60+n.getUTCSeconds()-(a[0]*3600+a[1]*60+a[2])<60})());
 // 照五檔吃單：buy=買進。量不夠回傳 null（漲停買不到、跌停賣不掉）
-function dtWalk(r,buy,qty){const P=(buy?r.ap:r.bp)||[],V=(buy?r.as:r.bs)||[];let left=qty,s=0;
+function dtWalk(r,buy,qty){
+  if(!(r.bk&&Date.now()-r.bk<15000)){if(buy?r.z>=r.u:r.z<=r.w)return null;return +(r.z+(buy?1:-1)*tick(r.z)).toFixed(2)}   // 沒有新的五檔：用最新價再差一檔估計
+  const P=(buy?r.ap:r.bp)||[],V=(buy?r.as:r.bs)||[];let left=qty,s=0;
   for(let i=0;i<P.length&&left>0;i++){if(!(P[i]>0)||!(V[i]>0))continue;const k=Math.min(left,V[i]);s+=k*P[i];left-=k}
   return left>0?null:s/qty}
 const dtToday=()=>dt.log.filter(x=>x.d===dtYmd());
@@ -1336,7 +1387,7 @@ async function dtSettle(){
       const hit=dtHit(p,b[2],b[3]);dtEnd(p,b[4],hit)}catch(e){}}
   if(ovKind==="dt")renderOv()}
 // 目前這張單：建議張數＝這筆最多賠總資金 0.5%
-function dtPlan(){const c=dt.sel,r=dtLive(c),q=quote(c),px=r?((dt.side>0?r.ap[0]:r.bp[0])||r.z):q.px;if(!(px>0))return null;
+function dtPlan(){const c=dt.sel,r=dtLive(c),q=quote(c),px=r?((r.bk&&Date.now()-r.bk<15000&&(dt.side>0?r.ap[0]:r.bp[0]))||r.z):q.px;if(!(px>0))return null;
   const L=dt.side>0,stop=rTick(px*(1-dt.side*dt.sp/100),!L),tgt=rTick(px*(1+dt.side*dt.tp/100),L),room=Math.floor((dt.cap-dtUsed())/(px*1000));
   const one=dtPL({px,qty:1,side:dt.side},stop).net,rec=Math.max(0,Math.min(room,Math.floor(dt.cap*.005/-one))),qty=dt.lots,x=dtPL({px,qty,side:dt.side},stop),y=dtPL({px,qty,side:dt.side},tgt),be=dtPL({px,qty,side:dt.side},px).cost/(px*qty*1000)*100;
   return {px,stop,tgt,room,rec,loss:x.net,win:y.net,be,r,q}}
@@ -1347,7 +1398,7 @@ function dtBlock(){const m=dtMin();
 async function dtOrder(){
   if(dtBusy)return;const no=dtBlock();if(no)return toast(no);
   dtBusy=true;const c=dt.sel;try{await loadRT([c])}catch(e){}dtBusy=false;
-  const r=dtLive(c);if(!r)return toast("沒有這檔的即時報價，不能成交");
+  const r=dtLive(c);if(!r)return toast("沒有這檔的即時報價，不能成交");if(!dtFresh(r))return toast("報價超過 1 分鐘沒更新，請過幾秒再按");
   if(dt.pos.some(p=>p.c===c))return toast("這檔已經有部位，先平倉");
   const a=dtPlan(),warn=aiD&&aiD.items.find(x=>x.c===c&&x.warn);if(warn)return toast("處置股不能當沖");
   if(!a||dt.lots>a.room)return toast("資金不夠買 "+dt.lots+" 張");
@@ -1355,7 +1406,7 @@ async function dtOrder(){
   const s=dt.side;dt.pos.push({c,n:r.n||nameOf(c),side:s,qty:dt.lots,px:+px.toFixed(4),d:dtYmd(),t:tp().toISOString().slice(11,16),lo:r.l,hi:r.h,stop:rTick(px*(1-s*dt.sp/100),s<0),tgt:rTick(px*(1+s*dt.tp/100),s>0)});
   if(!dt.since)dt.since=today();dtSeen=Date.now();saveDt();toast(`已${s>0?"買進":"賣出"} ${r.n||c} ${dt.lots} 張 @ ${F(px,2)}`);renderOv()}
 async function dtExit(i){const p=dt.pos[i];if(!p)return;if(!dtOpen())return toast("現在不是交易時間，會用收盤價結算");
-  try{await loadRT([p.c])}catch(e){}if(!dt.pos.includes(p))return renderOv();const r=dtLive(p.c),px=r&&dtWalk(r,p.side<0,p.qty);if(!px)return toast(p.side>0?"跌停或沒有買方，賣不掉":"漲停或沒有賣方，補不回來");dtClose(p,px,"手動平倉");renderOv()}
+  try{await loadRT([p.c])}catch(e){}if(!dt.pos.includes(p))return renderOv();const r=dtLive(p.c);if(r&&!dtFresh(r))return toast("報價超過 1 分鐘沒更新，請過幾秒再按");const px=r&&dtWalk(r,p.side<0,p.qty);if(!px)return toast(p.side>0?"跌停或沒有買方，賣不掉":"漲停或沒有賣方，補不回來");dtClose(p,px,"手動平倉");renderOv()}
 // 練習名單：成交金額大、當天振幅 3% 以上、資金買得起一張。只是流動性夠，不是推薦
 function dtList(){const R=daily.rows||{};return Object.keys(R).filter(c=>{const x=R[c],y=x[2]-x[3];return /^\d{4}$/.test(c)&&!/^00/.test(c)&&x[8]>=1e9&&x[2]*1000<=dt.cap&&(x[5]-x[6])/y>=.03&&Math.abs(x[3]/y)<.095}).sort((a,b)=>R[b][8]-R[a][8]).slice(0,12)}
 function dtStats(){const a=dt.log,n=a.length;if(!n)return null;const net=a.reduce((s,x)=>s+x.net,0),g=a.reduce((s,x)=>s+x.g,0),k=a.reduce((s,x)=>s+x.k,0),w=a.filter(x=>x.net>0),m=net/n,sd=Math.sqrt(a.reduce((s,x)=>s+(x.net-m)**2,0)/Math.max(1,n-1));
@@ -1372,7 +1423,7 @@ function dtHTML(){
   h+=`<div class="sec"><span>下模擬單</span><span>${rtInfo?rtTag():""}</span></div><div style="padding:8px 12px 0"><input type="text" id="dtq" inputmode="numeric" maxlength="4" placeholder="輸入 4 碼股票代號" value="${esc(dt.sel)}"></div>`;
   const list=dtList();if(list.length)h+=`<div class="chips">${list.map(c=>B("sel",c,esc(R[c][0]),dt.sel===c)).join("")}</div>`;
   if(a){const q=a.q;
-    h+=`<div class="li"><div class="l"><b>${esc(q.n||dt.sel)}</b> ${dt.sel}<small>${a.r?`買 ${F(a.r.bp[0],2)}・賣 ${F(a.r.ap[0],2)}`:"沒有今天的即時報價"}</small></div><div class="r ${cls(q.ch)}">${F(q.px,2)}　${q.pct>0?"+":""}${F(q.pct,2)}%</div></div>
+    h+=`<div class="li"><div class="l"><b>${esc(q.n||dt.sel)}</b> ${dt.sel}<small>${a.r?(a.r.bk&&Date.now()-a.r.bk<15000?`買 ${F(a.r.bp[0],2)}・賣 ${F(a.r.ap[0],2)}`:"暫時沒有五檔，用最新價差一檔估計"):"沒有今天的即時報價"}</small></div><div class="r ${cls(q.ch)}">${F(q.px,2)}　${q.pct>0?"+":""}${F(q.pct,2)}%</div></div>
     <div class="seg">${B("side",1,"先買後賣（看漲）",dt.side>0)}${B("side",-1,"先賣後買（看跌）",dt.side<0)}</div>
     <div class="capr"><span>停損</span>${[1,1.5,2,3].map(v=>B("sp",v,v+"%",dt.sp===v)).join("")}</div><div class="capr"><span>停利</span>${[2,3,4,6].map(v=>B("tp",v,v+"%",dt.tp===v)).join("")}</div>
     <div class="capr"><span>張數</span>${B("lots",Math.max(1,dt.lots-1),"－")}<b style="min-width:2.2em;text-align:center">${dt.lots}</b>${B("lots",dt.lots+1,"＋")}${B("lots",Math.max(1,a.rec),"建議 "+a.rec+" 張",dt.lots===a.rec)}</div>
@@ -1512,7 +1563,7 @@ function renderStock0(){
   $("ovT").innerHTML=`${esc(q.n)} <span class="mute" style="font-size:1rem">${c}</span>`;
   $("ovR").innerHTML=`<button class="ic" id="stRef">${IC.ref}</button>`;$("stRef").onclick=()=>openStock(c);
   let five="";
-  if(r&&(r.bp.length||r.ap.length)){
+  if(r&&((r.bp||[]).length||(r.ap||[]).length)){
     const L=[0,1,2,3,4],d=pxD(q.px);
     five=`<div class="sec"><span>五檔報價</span><span>${esc(r.t||"")}</span></div><div class="five"><div><p class="mute">買價</p><p class="mute">買量</p>${L.map(i=>`<p class="${cls(r.bp[i]-q.y)}">${r.bp[i]?F(r.bp[i],d):"&nbsp;"}</p><p>${r.bs[i]??""}</p>`).join("")}</div><div><p class="mute">賣價</p><p class="mute">賣量</p>${L.map(i=>`<p class="${cls(r.ap[i]-q.y)}">${r.ap[i]?F(r.ap[i],d):"&nbsp;"}</p><p>${r.as[i]??""}</p>`).join("")}</div></div>`;
   }
@@ -1744,12 +1795,16 @@ function rtCodes(){
   const all=codes.concat(ovKind==="stock"?[ovArg]:[],alerts.filter(a=>a.on).map(a=>a.c),Object.keys(holds),dt.pos.map(p=>p.c));
   return [...new Set(all)];
 }
+let rtEnd=0,rtTry=0,rtRe=null;
 async function refreshRT(){
+  if(navigator.onLine===false)return rerender();
   const all=rtCodes(),sig=all.join();
+  if(!rtBusy&&sig===rtSig&&!rtTry&&Math.abs(Date.now()-rtEnd)<3000)return;   // 剛抓過同一批
   if(rtBusy&&Date.now()-rtBusyAt<12000){if(sig!==rtSig)rtAgain=true;return}
   rtBusy=true;rtAgain=false;rtSig=sig;rtBusyAt=Date.now();
-  try{await loadRT(all)}catch(e){await sleep(1500);try{await loadRT(all)}catch(e2){mark("rt",false,e2&&e2.message)}}
-  rtBusy=false;rerender();
+  let bad=false;try{await loadRT(all)}catch(e){bad=true;mark("rt",false,e&&e.message)}
+  rtBusy=false;rtEnd=Date.now();rerender();
+  clearTimeout(rtRe);if(bad){rtTry++;if(!document.hidden&&navigator.onLine!==false)rtRe=setTimeout(refreshRT,[3,6,12,25][Math.min(rtTry-1,3)]*1000)}else rtTry=0;   // 失敗越多次，等越久再試
   if(rtAgain)refreshRT();   // 等待期間要看的股票變了（例如推薦名單剛到），馬上補抓
 }
 // 建議買進、自選只需要台指近一筆；美股和其他期貨在行情頁才抓
@@ -1786,7 +1841,11 @@ async function boot(force){
   await Promise.allSettled([main,refreshRT(),refreshIntl(),need((TABN[tab]||[]).filter(k=>k!=="ai"),force),ovKind?need(OVN[ovKind],force):null]);
   rerender();
 }
-document.addEventListener("visibilitychange",()=>{if(!document.hidden)boot(false)});
+let bootAt=0;
+document.addEventListener("visibilitychange",()=>{if(document.hidden)return;if(Date.now()-bootAt<60000)refreshRT();else{bootAt=Date.now();boot(false)}});
+// 網路斷掉／恢復（換基地台、Wi-Fi 切行動網路）：恢復後馬上重連，不等下一輪
+window.addEventListener("online",()=>{misFail=0;misUntil=0;rtTry=0;rtBusy=false;setTimeout(()=>{bootAt=Date.now();boot(false)},500)});
+window.addEventListener("offline",()=>rerender());
 // 清理舊版留在手機裡的逐月 K 線快取（現在改用 K 線檔），只留最近 120 筆
 try{const ks=[];for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(/^h_/.test(k))ks.push(k)}if(ks.length>120){ks.sort((a,b)=>a.slice(-6).localeCompare(b.slice(-6)));ks.slice(0,ks.length-120).forEach(k=>localStorage.removeItem(k))}}catch(e){}
 applyS();["ai","gran","flows"].forEach(hydrate);us=store.get("usSnap",[]);render();boot(false);schedule();getMyVer().then(()=>{if(tab==="more")render()});setTimeout(()=>checkUpdate(false),2500);
