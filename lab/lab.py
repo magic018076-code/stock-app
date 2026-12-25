@@ -223,3 +223,21 @@ if MODE == "ma":
     for _ in range(4000):
         o_ = rng.permutation(np.unique(wid)); seq = np.concatenate([np.flatnonzero(wid == q) for q in o_]); z.append((lambda x: m_[~x].mean() - m_[x].mean())(np.roll(dn[seq], rng.integers(len(dd)))[np.argsort(seq)]))
     print("Q 日平均差 %.2f；打散波段對照 贏 %.1f%%" % (obs, (obs > np.array(z)).mean() * 100))
+
+if MODE == "real":
+    lt = code[I]; rb = lt == "rebound"
+    pc_ = pd.Series(C[I, J] / C[np.maximum(I - 20, 0), J] - 1).groupby(pd.Series(I)).rank(pct=True).fillna(.5).values; KEY = rk / 12 * .7 + pc_ * .3
+    rr_ = np.where(np.isnan(C[1:] / C[:-1]), np.nan, np.clip(C[1:] / C[:-1] - 1, -.11, .11)); ew = np.r_[1.0, np.cumprod(1 + np.nan_to_num(np.nanmean(rr_, axis=1)))]
+    ma = np.convolve(ew, np.ones(250) / 250)[:N]; ma[:249] = np.nan; ys = np.full(N, np.nan); ys[20:] = (ma[20:] / ma[:-20] - 1) * 100
+    ddm = (ew / np.array([ew[max(0, i - 249):i + 1].max() for i in range(N)]) - 1) * 100; crash = np.asarray(bt.CRASH_RULE(ys, ddm))[I]
+    dist = 1 - s0 / cpx; print("Q 停損距離 中位 %.1f%% 25%% %.1f 75%% %.1f｜警示占 %.2f" % (np.median(dist) * 100, *np.percentile(dist * 100, [25, 75]), crash.mean()))
+    def go_(nm, w):
+        w = np.minimum(np.asarray(w, float) * np.ones(len(I)), 10); bt.WT = {(int(I[q] + 1), int(J[q])): float(w[q]) for q in range(len(I))}
+        p = [port(key=KEY), port(key=KEY, t1=2018), port(key=KEY, t0=2018), port(key=KEY, idle=True), port(key=KEY, t1=2018, idle=True), port(key=KEY, t0=2018, idle=True)]
+        ny = sum(1 for y, v in p[0]["years"] if v < 0); print("Q %-30s 每檔平均%4.1f%%｜單獨 %s｜前 %s｜後 %s｜配0050 %s｜前 %s｜後 %s｜賠錢年%d 年化/回檔 %.2f" % (nm, w.mean() * 10, *["%s/%s" % (x["cagr"], x["mdd"]) for x in p], ny, -p[0]["cagr"] / p[0]["mdd"]), flush=True); bt.WT = None
+    half = rb | crash
+    go_("回測：每檔10%", 1); go_("App現在：風險1%/減半0.5%", np.where(half, .005, .01) / dist * 10)
+    for a_ in (.0075, .01, .0125, .015, .02): go_("風險%.2f%% 不減半" % (a_ * 100), a_ / dist * 10)
+    for a_ in (.0125, .015, .02): go_("風險%.2f%%/減半" % (a_ * 100), np.where(half, a_ / 2, a_) / dist * 10)
+    for a_ in (.0125, .015): go_("風險%.2f%% 上限10%%/減半" % (a_ * 100), np.minimum(np.where(half, a_ / 2, a_) / dist * 10, 1))
+    go_("每檔10%，減半時5%", np.where(half, .5, 1)); go_("每檔10%，只有警示減半", np.where(crash, .5, 1)); go_("每檔8%", .8); go_("每檔6%", .6); go_("每檔4%", .4)
