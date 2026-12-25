@@ -138,3 +138,41 @@ if MODE == "order":
             for w_ in (.3, 1):
                 p = line(f"{n_}{t_} 權重{w_}", key=rk / 12 * (1 - w_) + q * w_)
                 if better(p): ctrl("隨機順序混入", p[0], lambda: port(key=rk / 12 * (1 - w_) + rng.random(len(rk)) * w_), 40)
+
+if MODE.startswith("rob"):
+    g_ = pd.Series(I); pct = lambda v: pd.Series(v).groupby(g_).rank(pct=True).fillna(.5).values
+    Rn = lambda q: C[I, J] / C[np.maximum(I - q, 0), J] - 1
+    R20 = np.full(C.shape, np.nan); R20[20:] = C[20:] / C[:-20] - 1
+    mix = lambda pc, w: rk / 12 * (1 - w) + pc * w
+    p20 = pct(Rn(20)); KEY = mix(p20, .3)
+    tri = lambda key, **k: [port(key=key, **k), port(key=key, t1=2018, **k), port(key=key, t0=2018, **k)]
+    show = lambda nm, p: print("Q %-22s 全 %s/%s｜前 %s/%s｜後 %s/%s" % (nm, *[z for x in p for z in (x["cagr"], x["mdd"])]), flush=True)
+if MODE == "rob1":
+    show("現在", base)
+    for w in (.1, .2, .3, .4, .5, .7, 1): show(f"跌20日 權重{w}", tri(mix(p20, w)))
+    for q in (5, 10, 15, 25, 30, 40, 60):
+        for w in (.3, .5): show(f"跌{q}日 權重{w}", tri(mix(pct(Rn(q)), w)))
+if MODE == "rob2":
+    # 對照：把別檔股票的 20 日漲跌拿來用（保留時間上的連續性，只打斷和這檔股票的關係）
+    for w in (.3, 1):
+        me = tri(mix(p20, w)); R = []
+        for _ in range(100):
+            pm = rng.permutation(C.shape[1]); R.append([x["cagr"] for x in tri(mix(pct(R20[I, pm[J]]), w))])
+        R = np.array(R)
+        print("Q 別檔漲跌對照 權重%s：全 %.1f（中位 %.1f 95分位 %.1f 最大 %.1f 贏%d%%）｜前 %.1f（中位 %.1f 贏%d%%）｜後 %.1f（中位 %.1f 贏%d%%）" % (w, me[0]["cagr"], np.median(R[:, 0]), np.percentile(R[:, 0], 95), R[:, 0].max(), (me[0]["cagr"] > R[:, 0]).mean() * 100, me[1]["cagr"], np.median(R[:, 1]), (me[1]["cagr"] > R[:, 1]).mean() * 100, me[2]["cagr"], np.median(R[:, 2]), (me[2]["cagr"] > R[:, 2]).mean() * 100), flush=True)
+if MODE == "rob3":
+    a, b_ = port(), port(key=KEY); ya, yb = dict(a["years"]), dict(b_["years"]); df = {y: round(yb[y] - ya[y], 1) for y in ya}
+    print("Q 逐年差（新－舊）", df, "變好", sum(v > .3 for v in df.values()), "變差", sum(v < -.3 for v in df.values()))
+    for y in sorted(df, key=lambda y: -df[y])[:3]: k = yr != y; print("Q 拿掉%d：舊 %s/%s 新 %s/%s" % (y, *[z for x in (port(k), port(k, key=KEY)) for z in (x["cagr"], x["mdd"])]))
+    k = ~np.isin(yr, sorted(df, key=lambda y: -df[y])[:3]); print("Q 拿掉最好3年：舊 %s/%s 新 %s/%s" % tuple(z for x in (port(k), port(k, key=KEY)) for z in (x["cagr"], x["mdd"])))
+    for M in (3, 5, 7, 15, 20): print("Q 最多%d檔：舊 %s/%s 新 %s/%s" % (M, *[z for x in (port(M=M), port(M=M, key=KEY)) for z in (x["cagr"], x["mdd"])]), flush=True)
+    for a_, x in ((0, "偶數天"), (1, "奇數天")): k = I % 2 == a_; print("Q 只在%s買：舊 %s/%s 新 %s/%s" % (x, *[z for x in (port(k), port(k, key=KEY)) for z in (x["cagr"], x["mdd"])]), flush=True)
+    for h_ in (0, 1): k = J % 2 == h_; print("Q 半數股票%d：舊 %s/%s 新 %s/%s" % (h_, *[z for x in (port(k), port(k, key=KEY)) for z in (x["cagr"], x["mdd"])]), flush=True)
+    r = (RR - bt.SLIP) * 100
+    for q in range(5): k = (p20 > q / 5) & (p20 <= (q + 1) / 5); print("Q 20日跌幅第%d組（1=跌最多）：%d筆 平均 %+.2f 前 %+.2f 後 %+.2f 勝 %.0f 最差5%% %.1f" % (q + 1, k.sum(), r[k].mean(), r[k & (yr < 2018)].mean(), r[k & (yr >= 2018)].mean(), (r[k] > 0).mean() * 100, np.percentile(r[k], 5)))
+    for nm in ("green2", "green", "rebound"):
+        k = code[I] == nm; print("Q 燈號 %s：跌多一半 %+.2f 跌少一半 %+.2f" % (nm, r[k & (p20 <= .5)].mean(), r[k & (p20 > .5)].mean()))
+    vol = pct(atr / cpx); res = pct(Rn(20) / (atr / cpx)); show("跌幅÷波動 權重0.3", tri(mix(res, .3))); show("波動大先 權重0.3", tri(mix(1 - vol, .3)))
+    for t in range(3): k = (vol > t / 3) & (vol <= (t + 1) / 3); print("Q 波動第%d組：跌多一半 %+.2f 跌少一半 %+.2f" % (t + 1, r[k & (p20 <= .5)].mean(), r[k & (p20 > .5)].mean()))
+    c0 = [port(idle=True), port(idle=True, key=KEY)]; print("Q 配0050：舊 %s/%s 新 %s/%s" % tuple(z for x in c0 for z in (x["cagr"], x["mdd"])))
+    line("新順序", key=KEY)
