@@ -4,7 +4,7 @@ jobs:
   l:
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    strategy: {fail-fast: false, matrix: {m: [reb]}}
+    strategy: {fail-fast: false, matrix: {m: [ma]}}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache/restore@v4

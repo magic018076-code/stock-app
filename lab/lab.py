@@ -201,3 +201,25 @@ if MODE == "reb":
         if nm == "rebound": print("Q 反彈各波", w)
     # 目前這一波到今天的狀況
     print("Q 最近", [(dates[i], code[i], round(float(b[i]), 1), int(run[i]), bool(c0[i] > m20[i]), bool(c0[i] > m60[i])) for i in range(N - 12, N)])
+
+if MODE == "ma":
+    import pandas as pd
+    lt = code[I]; rb = lt == "rebound"; o0, c0 = bt.CORE; r = (RR - bt.SLIP) * 100
+    pc_ = pd.Series(C[I, J] / C[np.maximum(I - 20, 0), J] - 1).groupby(pd.Series(I)).rank(pct=True).fillna(.5).values; KEY = rk / 12 * .7 + pc_ * .3
+    dd = np.unique(I[rb]); w = np.zeros(N, int); w[dd] = np.r_[0, np.cumsum(np.diff(dd) > 10)]
+    def wv(k): return [np.nanmean(r[k & (w[I] == z)]) for z in np.unique(w[I[k]])] if k.any() else [np.nan]
+    f = lambda k: "%d筆%+.2f 勝%.0f（%d波 等權%+.2f 賺%d波）" % (k.sum(), np.nanmean(r[k]), (r[k] > 0).mean() * 100, len(wv(k)), np.mean(wv(k)), sum(x > 0 for x in wv(k)))
+    top = pd.Series(KEY).groupby(pd.Series(I)).rank(method="first").values <= 10
+    for n_ in (5, 10, 15, 20, 25, 30, 40):
+        up = (c0 > pd.Series(c0).rolling(n_).mean().values)[I]
+        for nm, h in (("全", yr > 0), ("前", yr < 2018), ("後", yr >= 2018)): print("Q 均線%d %s｜上 %s｜下 %s" % (n_, nm, f(rb & up & h), f(rb & ~up & h)))
+        print("Q 均線%d 只看前10名｜上 %s｜下 %s" % (n_, f(rb & up & top), f(rb & ~up & top)))
+        a = [port(~(rb & ~up), key=KEY, **x) for x in ({}, {"t1": 2018}, {"t0": 2018}, {"idle": True})]; print("Q 均線%d 月線下不買：%s" % (n_, [(x["cagr"], x["mdd"]) for x in a]), flush=True)
+    ew = np.r_[1.0, np.cumprod(1 + np.nan_to_num(np.nanmean(np.clip(C[1:] / C[:-1] - 1, -.11, .11), axis=1)))]; up = (ew > pd.Series(ew).rolling(20).mean().values)[I]
+    print("Q 全市場等權指數月線｜上 %s｜下 %s" % (f(rb & up), f(rb & ~up)))
+    # 同樣筆數、隨機挑天數的對照（以日為單位）
+    up = (c0 > pd.Series(c0).rolling(20).mean().values); dn = np.array([not up[d_] for d_ in dd]); m_ = np.array([np.nanmean(r[rb & (I == d_)]) for d_ in dd]); wid = w[dd]; obs = m_[~dn].mean() - m_[dn].mean()
+    z = []
+    for _ in range(4000):
+        o_ = rng.permutation(np.unique(wid)); seq = np.concatenate([np.flatnonzero(wid == q) for q in o_]); z.append((lambda x: m_[~x].mean() - m_[x].mean())(np.roll(dn[seq], rng.integers(len(dd)))[np.argsort(seq)]))
+    print("Q 日平均差 %.2f；打散波段對照 贏 %.1f%%" % (obs, (obs > np.array(z)).mean() * 100))
