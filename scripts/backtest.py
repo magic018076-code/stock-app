@@ -10,7 +10,7 @@ import json, os, time, datetime as dt
 
 TW = dt.timezone(dt.timedelta(hours=8))
 H = 20  # 看之後幾個交易日
-VER = 35  # 回測程式版本；改版時自動重跑
+VER = 36  # 回測程式版本；改版時自動重跑
 
 
 def frames(series, dates):
@@ -1182,7 +1182,7 @@ def plan_backtest(O, Hh, L, C, V, si, sj, ss, dates, breadth, skip=None):
         print(f"   {y}（綠燈＋黃燈）：{st['n']} 筆、{st['ndays']} 天｜勝率 {st['win']}% 平均 {st['avg']}%", flush=True)
     print(f"交易計畫回測：停損 {ks} ATR、目標 {kt or '不設'} ATR", flush=True)
     try:
-        v = plan_validate(sim, summ, dict(si=si, sj=sj, rank=rank, br=br, Ow=Ow, Lw=Lw, px=px, Cv=Cv, breadth=breadth, dates=dates, ks=ks, kt=kt, inlist=inlist))
+        v = plan_validate(sim, summ, dict(si=si, sj=sj, rank=rank, br=br, Ow=Ow, Lw=Lw, px=px, Cv=Cv, breadth=breadth, dates=dates, ks=ks, kt=kt, inlist=inlist, atr=a))
         out["states"] = v.pop("states")
         out["valid"] = v
     except Exception as e:
@@ -1221,7 +1221,7 @@ def curve_stats(eq, dates, d0):
 
 def portfolio_sim(trades, Cv, dates, M=10, idle=None, frac=1.0, slip=0.0, curve=None):
     """用一筆資金照計畫操作：最多同時 M 檔、每檔投入當時資金的 1/M、每天依排名先買。回傳資金曲線統計。
-    trades: [(進場日索引, 出場日索引, 淨報酬, 股票欄, 排名, 進場價)]
+    trades: [(進場日索引, 出場日索引, 淨報酬, 股票欄, 排名, 進場價[, 投入比例])]，投入比例省略時為 1/M
     idle：閒置資金放的標的 (開盤價, 收盤價)，例如 0050，換進換出各扣一半 ETF_COST。時間順序：
       昨收→今開 還抱著 0050；開盤賣 0050 換推薦股，留下的才吃到今天開盤→收盤；出場的錢隔天開盤才買回 0050
     frac：推薦股最多佔總資金多少；slip：每筆推薦股多扣的滑價"""
@@ -1244,7 +1244,7 @@ def portfolio_sim(trades, Cv, dates, M=10, idle=None, frac=1.0, slip=0.0, curve=
         for tr_ in sorted(by_day.get(t, []), key=lambda x: x[4]):
             if len(pos) >= M:
                 break
-            alloc = equity * frac / M
+            alloc = equity * frac * (tr_[6] if len(tr_) > 6 else 1 / M)
             if tr_[3] in held or cash < alloc * 0.999:
                 continue
             cash -= alloc * (1 + sw)
@@ -1407,7 +1407,13 @@ def plan_validate(sim, summ, X):
     try:
         if CORE is not None and np.isfinite(CORE[1]).any():
             T = trades(isin(["green2", "green", "rebound"]))
+            # 照 App 實際叫人買的股數：每檔最多賠總資金 1%（反彈初期或急跌警示 0.5%），投入比例＝可賠比例 ÷ 停損距離（和 app 的 riskPct、sugAI 相同）
+            idx_ = np.flatnonzero(isin(["green2", "green", "rebound"]))
+            wt = np.where((code == "rebound") | np.asarray(crash, bool), .005, .01)[S_si] * px[ix] / (ks * X["atr"][ix])
+            TA = [t_ + (min(1.0, float(wt[i])),) for t_, i in zip(T, idx_)]
             cv = []
+            out["port"]["appcore/10"] = portfolio_sim(TA, Cv, dates, 10, CORE, 1.0, SLIP, cv)
+            out["port"]["app/10"] = portfolio_sim(TA, Cv, dates, 10, None, 1.0, SLIP)
             for key, fr in (("core/10", 1.0), ("corehalf/10", 0.5)):
                 out["port"][key] = portfolio_sim(T, Cv, dates, 10, CORE, fr, SLIP, cv)
             out["core_check"] = excess_check(cv[0][1], CORE[1][cv[0][0]:], np.isin(code, ["green2", "green", "rebound"]), cv[0][0])
@@ -1415,7 +1421,7 @@ def plan_validate(sim, summ, X):
             d0 = min(t[0] for t in T)
             out["port"]["recslip/10"] = portfolio_sim(T, Cv, dates, 10, None, 1.0, SLIP)
             out["port"]["0050"] = curve_stats(CORE[1][d0:] / CORE[1][d0], dates, d0)
-            for key in ("recslip/10", "core/10", "corehalf/10", "0050"):
+            for key in ("app/10", "appcore/10", "recslip/10", "core/10", "corehalf/10", "0050"):
                 r = out["port"][key]
                 print(f"  強化5 資金配置｜{key}：{r['final']} 倍 年化 {r['cagr']}% 最大回檔 {r['mdd']}%｜各年 {r['years']}", flush=True)
     except Exception as e:
