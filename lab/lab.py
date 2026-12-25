@@ -176,3 +176,28 @@ if MODE == "rob3":
     for t in range(3): k = (vol > t / 3) & (vol <= (t + 1) / 3); print("Q 波動第%d組：跌多一半 %+.2f 跌少一半 %+.2f" % (t + 1, r[k & (p20 <= .5)].mean(), r[k & (p20 > .5)].mean()))
     c0 = [port(idle=True), port(idle=True, key=KEY)]; print("Q 配0050：舊 %s/%s 新 %s/%s" % tuple(z for x in c0 for z in (x["cagr"], x["mdd"])))
     line("新順序", key=KEY)
+
+if MODE == "reb":
+    import pandas as pd
+    pc_ = pd.Series(C[I, J] / C[np.maximum(I - 20, 0), J] - 1).groupby(pd.Series(I)).rank(pct=True).fillna(.5).values
+    KEY = rk / 12 * .7 + pc_ * .3; lt = code[I]; rb = lt == "rebound"; o0, c0 = bt.CORE
+    def ln(nm, keep):
+        k = keep; r = (RR - bt.SLIP) * 100; p = [port(k, key=KEY), port(k, key=KEY, t1=2018), port(k, key=KEY, t0=2018), port(k, key=KEY, idle=True), port(k, key=KEY, t1=2018, idle=True), port(k, key=KEY, t0=2018, idle=True)]
+        q = rb & k; print("Q %-26s 反彈%d筆%+.2f｜單獨 %s｜前 %s｜後 %s｜配0050 %s｜前 %s｜後 %s" % (nm, q.sum(), r[q].mean() if q.any() else 0, *["%s/%s" % (x.get("cagr"), x.get("mdd")) for x in p]), flush=True)
+    al = np.ones(len(I), bool); ln("現在", al); ln("反彈初期完全不買", ~rb)
+    ma = lambda n: pd.Series(c0).rolling(n).mean().values; m20, m60, m5 = ma(20), ma(60), ma(5)
+    p5 = np.r_[[np.nan] * 5, c0[5:] / c0[:-5] - 1]; b3 = np.r_[[np.nan] * 3, b[3:] - b[:-3]]
+    # 反彈燈亮了第幾天、這波低點到現在幾天
+    run = np.zeros(N, int)
+    for i in range(1, N): run[i] = run[i - 1] + 1 if code[i] == "rebound" else 0
+    low = np.array([i - (max(0, i - 9) + int(np.argmin(b[max(0, i - 9):i + 1]))) for i in range(N)])
+    for nm, c in {"0050站上月線": c0 > m20, "0050在月線下": c0 <= m20, "0050站上季線": c0 > m60, "0050在季線下": c0 <= m60, "比例<20%": b < 20, "比例20%以上": b >= 20, "寬度3天在升": b3 > 0, "寬度3天在降": b3 <= 0, "反彈燈前3天": run <= 3, "反彈燈第4天後": run > 3, "0050近5日漲": p5 > 0, "0050近5日跌": p5 <= 0}.items(): ln("反彈只買:" + nm, ~rb | c[I])
+    ln("反彈只買優先前10名", ~rb | (pd.Series(KEY).groupby(pd.Series(I)).rank(method="first").values <= 10)); ln("反彈只買前5名", ~rb | (pd.Series(KEY).groupby(pd.Series(I)).rank(method="first").values <= 5))
+    # 反彈燈每一波：推薦股 vs 0050 同一段時間
+    e5 = np.array([c0[min(i + d_, N - 1)] / o0[i + 1] - 1 for i, d_ in zip(I, D)]) * 100; r = (RR - bt.SLIP) * 100
+    for nm in ("green2", "green", "rebound"):
+        k = lt == nm; dd = np.unique(I[k]); sg = np.split(dd, np.flatnonzero(np.diff(dd) > 10) + 1); w = [(dates[z[0]], len(z), round(float(np.nanmean(r[k & np.isin(I, z)])), 1), round(float(np.nanmean(e5[k & np.isin(I, z)])), 1)) for z in sg]
+        print("Q 每波 %s：平均 %+.2f 同期0050 %+.2f｜%d波 賺%d 贏0050 %d｜每波等權 %+.2f 對 %+.2f" % (nm, np.nanmean(r[k]), np.nanmean(e5[k]), len(w), sum(x[2] > 0 for x in w), sum(x[2] > x[3] for x in w), np.mean([x[2] for x in w]), np.mean([x[3] for x in w])))
+        if nm == "rebound": print("Q 反彈各波", w)
+    # 目前這一波到今天的狀況
+    print("Q 最近", [(dates[i], code[i], round(float(b[i]), 1), int(run[i]), bool(c0[i] > m20[i]), bool(c0[i] > m60[i])) for i in range(N - 12, N)])
