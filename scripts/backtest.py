@@ -1661,10 +1661,12 @@ def score_today(series, dates, fund=None, ind=None, top=150, warn=None):
     except Exception as e:
         import traceback; traceback.print_exc()
         print("葛蘭碧名單失敗", e, flush=True)
+    e5 = [r[6] for r in series.get("0050") or []][-20:]       # 0050 和月線（反彈初期的參考，見 app 的 verdict）
+    e20 = [round(e5[-1], 2), round(sum(e5) / 20, 2)] if len(e5) == 20 and series["0050"][-1][0] == last else None
     recs = [r for r in rows if r.get("tier")]
     track = update_track(series, last, recs if state in GO else [])   # 紅燈的日子不算推薦
     keep = {r["c"] for r in rows[:top]} | {r["c"] for r in recs}
-    res = {"date": last, "plan": {k: plan.get(k) for k in ("ks", "kt", "hold", "cost", "liq", "tiers", "years", "states", "valid")} if plan else None, "track": track, "state": state, "crash": crash, "m20": round(mmb, 1) if mmb is not None else None, "fx": fxo, "glob": gl, "fut": _load_json("cache/fut_sum.json"), "mn10": round(mn10, 1), "model_test": m.get("test"), "dec": m.get("test_dec"), "base": m.get("test_base"),
+    res = {"date": last, "plan": {k: plan.get(k) for k in ("ks", "kt", "hold", "cost", "liq", "tiers", "years", "states", "valid")} if plan else None, "track": track, "e20": e20, "state": state, "crash": crash, "m20": round(mmb, 1) if mmb is not None else None, "fx": fxo, "glob": gl, "fut": _load_json("cache/fut_sum.json"), "mn10": round(mn10, 1), "model_test": m.get("test"), "dec": m.get("test_dec"), "base": m.get("test_base"),
            "top5": m.get("test_top5"), "top10": m.get("test_top"), "wf": m.get("wf"), "breadth": round(breadth, 1), "bh": bh,
            "items": [r for r in rows if r["c"] in keep], "n": len(rows), "nliq": len(liquid), "skip": skipped,
            "dates": {"insti": (fund or {}).get("date"), "margin": ((fund or {}).get("mm") or [[None]])[-1][0], "vix": max((_load_json("cache/global.json") or {}).get("vix") or {"": 0}), "fx": max(_load_json("cache/fx.json") or {"": 0})}}
