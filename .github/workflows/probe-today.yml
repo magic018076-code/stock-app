@@ -4,9 +4,9 @@ jobs:
   l:
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    strategy: {fail-fast: false, matrix: {m: [rob1, rob2, rob3]}}
+    strategy: {fail-fast: false, matrix: {m: [src]}}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache/restore@v4
         with: { path: cache, key: lab-none, restore-keys: lowbase-hist- }
-      - run: pip install --quiet pandas numpy && python3 lab/lab.py ${{matrix.m}} 2>&1 | grep -E "^Q|Error|Traceback|line |run end"
+      - run: python3 lab/src.py
