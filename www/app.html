@@ -293,7 +293,7 @@ function openUrl(u){try{if(window.Capacitor&&Capacitor.Plugins.Browser){Capacito
 const IND={"01":"水泥","02":"食品","03":"塑膠","04":"紡織纖維","05":"電機機械","06":"電器電纜","08":"玻璃陶瓷","09":"造紙","10":"鋼鐵","11":"橡膠","12":"汽車","14":"建材營造","15":"航運","16":"觀光餐旅","17":"金融保險","18":"貿易百貨","19":"綜合","20":"其他","21":"化學","22":"生技醫療","23":"油電燃氣","24":"半導體","25":"電腦及週邊","26":"光電","27":"通信網路","28":"電子零組件","29":"電子通路","30":"資訊服務","31":"其他電子","32":"文化創意","33":"農業科技","34":"電子商務","35":"綠能環保","36":"數位雲端","37":"運動休閒","38":"居家生活","80":"管理股票","91":"存託憑證"};
 const indName=v=>{v=String(v??"").trim();if(!v)return"";return IND[v.padStart(2,"0")]||v};
 
-const UI_V=71; // 介面版本，要和 ota.json 一致
+const UI_V=72; // 介面版本，要和 ota.json 一致
 /* ===== 狀態 ===== */
 let S=Object.assign({swap:false,auto:true,int:10,fs:"m"},store.get("settings",{}));
 if(S.int===20&&!S.intSet)S.int=10; // 舊預設 20 秒改成 10 秒（使用者自己選過的不動）
@@ -409,7 +409,7 @@ async function loadMops(force){
 }
 let exMap=store.get("exMap",{}),rtInfo=null;
 // 連線失敗時在畫面上直接顯示原因（方便截圖回報）
-function errLine(){const bad=[["rt","即時報價"],["daily","收盤行情"],["info","公司資料"]].filter(([k])=>status[k]&&!status[k].ok);
+function errLine(){const bad=[["rt","即時報價"],["daily","收盤行情"],["info","公司資料"],...(tab==="intl"?[iSel.startsWith("us")?["us","美股"]:["fut","台指期"]]:[])].filter(([k])=>status[k]&&!status[k].ok);
   const old=rtOkAt?Math.round((Date.now()-rtOkAt)/1000):null;
   if(navigator.onLine===false)return `<div class="foot" style="color:#ff9b7a;border-bottom:1px solid var(--line)">⚠️ 手機目前沒有網路${rtInfo?"，顯示的是 "+rtInfo.at+" 的報價":""}，恢復後會自動重連</div>`;
   if(old!==null&&old<45)for(let i=bad.length;i--;)if(bad[i][0]==="rt")bad.splice(i,1);   // 45 秒內有成功過，不算斷線
@@ -487,13 +487,27 @@ async function loadRT(codes){
   store.set("rtSnap",{at:Date.now(),rt,idx});   // 快照：下次打開立刻顯示
 }
 async function loadFut(mt,cid){
-  const j=await postJSON("https://mis.taifex.com.tw/futures/api/getQuoteList",{MarketType:mt,SymbolType:"F",KindID:"1",CID:cid,ExpireMonth:"",RowSize:"全部",PageNo:"",SortColumn:"",AscDesc:"A"});
+  const j=await postJSON("https://mis.taifex.com.tw/futures/api/getQuoteList",{MarketType:mt,SymbolType:"F",KindID:"1",CID:cid,ExpireMonth:"",RowSize:"全部",PageNo:"",SortColumn:"",AscDesc:"A"},7000);
   return ((j.RtData&&j.RtData.QuoteList)||[]).map(x=>({id:x.SymbolID,n:x.DispCName,px:num(x.CLastPrice),ref:num(x.CRefPrice),ch:num(x.CDiff),pct:num(x.CDiffRate),o:num(x.COpenPrice),h:num(x.CHighPrice),l:num(x.CLowPrice),v:num(x.CTotalVolume),t:String(x.CTime||""),bs:num(x.CBestBidSize),as:num(x.CBestAskSize),spot:/-(S|P)$/.test(x.SymbolID)}));
 }
+// 台指期備援（鉅亨網，只有近月一筆）：依成交時間分日盤、夜盤
+async function cnyFut(){
+  const j=await getJSON("https://ws.api.cnyes.com/ws/api/v1/quote/quotes/TWF:TXF:FUTURES?_="+Date.now(),6000),m=(j.data||[])[0]||{},px=num(m["6"]),ch=num(m["11"]),sec=m["200007"];
+  if(!isFinite(px)||!isFinite(ch)||!sec)throw new Error("備援沒有資料");
+  const t=new Date(sec*1000+8*3600e3).toISOString().slice(11,19).replace(/:/g,""),k=t>="084500"&&t<"140000"?"day":"night";
+  return [k,{id:"TXF-近月",n:"台指近月",px,ref:px-ch,ch,pct:ch/(px-ch)*100,o:num(m["19"]),h:num(m["12"]),l:num(m["13"]),v:NaN,t,bs:NaN,as:NaN,spot:false,bk2:1}]}
+let futFail=0,futUntil=0,futSrc="";
 async function loadFutures(lite){
   const out={day:[],night:[]};
-  if(lite){try{out.day.push(...(await loadFut("0","TXF")))}catch(e){}out.day.push(...fut.day.filter(x=>/^MXF/.test(x.id)));out.night=fut.night}
-  else await Promise.all([["day","0"],["night","1"]].flatMap(([k,mt])=>["TXF","MXF"].map(async cid=>{try{out[k].push(...(await loadFut(mt,cid)))}catch(e){}})));
+  const main=async()=>{
+    const jobs=lite?[["day","0","TXF"]]:[["day","0","TXF"],["day","0","MXF"],["night","1","TXF"],["night","1","MXF"]];
+    await Promise.all(jobs.map(async([k,mt,cid])=>{try{out[k].push(...(await loadFut(mt,cid)))}catch(e){}}));
+    if(out.day.length||out.night.length)futFail=0;else{futFail++;futUntil=Date.now()+[0,15,30,60][Math.min(futFail-1,3)]*1000}};
+  if(Date.now()>=futUntil)await main();                     // 期交所連續失敗時先休息，直接用備援
+  const got=out.day.length+out.night.length;
+  if(lite){out.day.push(...fut.day.filter(x=>/^MXF/.test(x.id)));if(!out.night.length)out.night=fut.night}
+  let bk=null;if(!got)try{bk=await cnyFut()}catch(e){}
+  if(got)futSrc="期交所";else if(bk)futSrc="備援";
   const so=(a,b)=>(a.id.slice(0,3)===b.id.slice(0,3)?a.id.localeCompare(b.id):a.id.startsWith("TXF")?-1:1);
   out.day.sort(so);out.night.sort(so);
   // 開盤前期交所還沒有成交價：先用上次看到的報價，沒有就用參考價（前一日結算），不要整排空白
@@ -503,17 +517,28 @@ async function loadFutures(lite){
     else if(out[k].some(x=>!x.spot&&isFinite(x.px)))snap[k]=out[k];
     else out[k]=out[k].map(x=>isFinite(x.px)?x:old.find(y=>y.id===x.id&&isFinite(y.px))||{...x,px:x.ref})}
   store.set("futSnap",snap);
-  if(out.day.length||out.night.length){fut=out;mark("fut",true)}else mark("fut",false);
+  if(bk){const [k,q]=bk;out[k]=[q,...out[k].filter(x=>x.spot||!/^TXF/.test(x.id))]}
+  if(out.day.length||out.night.length)fut=out;
+  mark("fut",!!(got||bk),got||bk?"":"期交所和備援都連不上");   // 沿用舊報價不能算成功
 }
 const US=[[".DJI","道瓊"],[".IXIC","那斯達克"],[".SPX","標普500"],[".SOX","費城半導"],[".VIX","VIX"],["TSM","台積ADR"],["ASX","日月光ADR"],["UMC","聯電ADR"],["NVDA","輝達"],["AAPL","蘋果"],["MSFT","微軟"],["GOOGL","谷歌"],["AMZN","亞馬遜"],["META","Meta"],["TSLA","特斯拉"],["AMD","超微"],["AVGO","博通"],["INTC","英特爾"]];
-let usAt=0;
+let usAt=0,usSrc="CNBC";
+// 美股備援（鉅亨網；沒有 VIX，沿用上次的）
+async function cnyUS(){
+  const M={DJI:".DJI",IXIC:".IXIC",INX:".SPX",SOX:".SOX"},L=Object.keys(M).map(k=>`GI:${k}:INDEX`).concat(US.filter(u=>u[0][0]!==".").map(u=>`USS:${u[0]}:STOCK`));
+  const j=await getJSON("https://ws.api.cnyes.com/ws/api/v1/quote/quotes/"+L.join(",")+"?_="+Date.now(),7000),o={};
+  for(const m of j.data||[]){const [a,id]=String(m["0"]||"").split(":"),sym=a==="GI"?M[id]:id,px=num(m["6"]),ch=num(m["11"]);if(!sym||!isFinite(px)||!isFinite(ch))continue;
+    o[sym]={sym,n:(US.find(u=>u[0]===sym)||[])[1]||m["200009"],px,ch,pct:ch/(px-ch)*100,o:num(m["19"]),h:num(m["12"]),l:num(m["13"]),y:px-ch,t:m["200007"]?new Date(m["200007"]*1000+8*3600e3).toISOString().slice(5,16).replace("T"," ")+"（台灣時間）":"",st:""}}
+  if(!Object.keys(o).length)throw new Error("備援沒有資料");
+  us=US.map(u=>o[u[0]]||us.find(x=>x.sym===u[0])).filter(Boolean);store.set("usSnap",us);usAt=Date.now();usSrc="鉅亨網（備援，VIX 為上次數值）"}
 async function loadUS(){
   try{
-    const j=await getJSON("https://quote.cnbc.com/quote-html-webservice/restQuote/symbolType/symbol?symbols="+encodeURIComponent(US.map(x=>x[0]).join("|"))+"&requestMethod=itv&noform=1&partnerId=2&fund=1&exthrs=1&output=json");
+    const j=await getJSON("https://quote.cnbc.com/quote-html-webservice/restQuote/symbolType/symbol?symbols="+encodeURIComponent(US.map(x=>x[0]).join("|"))+"&requestMethod=itv&noform=1&partnerId=2&fund=1&exthrs=1&output=json",7000);
     let a=(j.FormattedQuoteResult&&j.FormattedQuoteResult.FormattedQuote)||[];if(!Array.isArray(a))a=[a];
-    us=a.map(x=>({sym:x.symbol,n:(US.find(u=>u[0]===x.symbol)||[])[1]||x.shortName,px:num(x.last),ch:num(x.change),pct:num(x.change_pct),o:num(x.open),h:num(x.high),l:num(x.low),y:num(x.previous_day_closing),t:x.last_timedate||"",st:x.curmktstatus||""})).filter(x=>isFinite(x.px));
-    if(us.length){store.set("usSnap",us);usAt=Date.now()}mark("us",true);
-  }catch(e){mark("us",false)}
+    a=a.map(x=>({sym:x.symbol,n:(US.find(u=>u[0]===x.symbol)||[])[1]||x.shortName,px:num(x.last),ch:num(x.change),pct:num(x.change_pct),o:num(x.open),h:num(x.high),l:num(x.low),y:num(x.previous_day_closing),t:x.last_timedate||"",st:x.curmktstatus||""})).filter(x=>isFinite(x.px));
+    if(!a.length)throw new Error("沒有資料");
+    us=a;store.set("usSnap",us);usAt=Date.now();usSrc="CNBC";mark("us",true);
+  }catch(e){try{await cnyUS();mark("us",true)}catch(e2){mark("us",false,"CNBC 和備援都連不上")}}
 }
 
 /* ===== K 線歷史（證交所／櫃買中心，每月一筆請求；過去月份永久快取） ===== */
@@ -1232,7 +1257,7 @@ function tileGo(k){
   if(k==="holds"){gSel="h:";store.set("gSel",gSel);go("watch");return}
   if(k==="fut"){iSel=isNightOpen()?"night":"day";store.set("iSel",iSel);go("intl");return}
   if(k==="intl"){iSel="us";store.set("iSel",iSel);go("intl");return}
-  if(k==="upd"){toast("檢查中…");checkUpdate(true);return}
+  if(k==="upd"){toast("檢查中…");otaAt=0;otaCheck();checkUpdate(true);return}
   if(k==="index"){go("market");return}
   go(k);
 }
@@ -1311,19 +1336,19 @@ const INTL=[["us","美股指數","道瓊・那指・標普・費半"],["usstk","
 function renderIntl(){
   const p=INTL.find(x=>x[0]===iSel)||INTL[0];
   setTB(p[1],{dd:"intl",left:icBtn("tbHome","back"),right:icBtn("tbRef","ref")});
-  let h=head(false);
+  let h=head(false);{const e=errLine();if(e&&!h.includes(e))h+=e}
   if(iSel==="us"||iSel==="usstk"){
     const idxSyms=[".DJI",".IXIC",".SPX",".SOX",".VIX"];
     const list=us.filter(x=>iSel==="us"?idxSyms.includes(x.sym):!idxSyms.includes(x.sym));
     h+=list.map(x=>row({n:x.n,px:x.px,ch:x.ch,pct:x.pct,d:2})).join("")||`<div class="empty">讀取中…</div>`;
     const s=us.find(x=>x.sym===".SPX");
-    h+=`<div class="foot">${s?"更新時間 "+esc(s.t)+(s.st==="REG_MKT"?"・交易中":""):""}<br>美股交易時間：台灣時間 22:30–05:00（冬令 23:30–06:00）。資料來源 CNBC。</div>`;
+    h+=`<div class="foot">${s?"更新時間 "+esc(s.t)+(s.st==="REG_MKT"?"・交易中":""):""}<br>美股交易時間：台灣時間 22:30–05:00（冬令 23:30–06:00）。資料來源 ${usSrc}。</div>`;
   }else{
     const night=iSel==="night",arr=(night?fut.night:fut.day).filter(x=>x.spot?/^TXF/.test(x.id)&&isFinite(night?x.ref:x.px):isFinite(x.px));
     const fb=x=>isFinite(x.bs)&&isFinite(x.as)&&(x.bs+x.as)?`<i><s style="flex:${x.as};background:#1c8f1c"></s><s style="flex:${x.bs};background:#b31414"></s></i>`:undefined;
     h+=arr.map(x=>x.spot?(night?row({n:"加權收盤",px:x.ref,ch:NaN,pct:NaN}):row({n:"加權指",px:x.px,ch:x.ch,pct:x.pct})):row({n:x.n.replace("臺指期","台指").replace("小臺指","小台"),px:x.px,ch:x.ch,pct:x.pct,d:0,cd:0,bar:fb(x)})).join("")||`<div class="empty">讀取中…</div>`;
     const n=arr.find(x=>!x.spot);
-    h+=`<div class="foot">${night?(isNightOpen()?"● 夜盤交易中":"夜盤已收盤")+"。夜盤漲跌以當日日盤結算價為基準。":"日盤 08:45–13:45。"}${n&&n.t?" 最後成交 "+n.t.replace(/^(\d\d)(\d\d)(\d\d)$/,"$1:$2:$3"):""}<br>資料來源：臺灣期貨交易所。</div>`;
+    h+=`<div class="foot">${night?(isNightOpen()?"● 夜盤交易中":"夜盤已收盤")+"。夜盤漲跌以當日日盤結算價為基準。":"日盤 08:45–13:45。"}${n&&n.t?" 最後成交 "+n.t.replace(/^(\d\d)(\d\d)(\d\d)$/,"$1:$2:$3"):""}<br>資料來源：${futSrc==="備援"?"鉅亨網（備援，只有近月是即時）":"臺灣期貨交易所"}。</div>`;
   }
   $("main").innerHTML=h;
 }
@@ -1723,7 +1748,7 @@ document.addEventListener("click",e=>{
   const gr=t.closest("[data-grn]");if(gr){GRN=+gr.dataset.grn;store.set("grn",GRN);if(ovKind==="gran"){renderOv();$("ovBody").scrollTop=0}return}
   const tl=t.closest("[data-tile]");if(tl){if(ovKind==="stock"&&tl.dataset.tile==="gran"){openOv("gran");return}tileGo(tl.dataset.tile);return}
   if(t.closest("#tbEdit")){openOv("edit");return}
-  if(t.closest("#checkUpd")){toast("檢查中…");checkUpdate(true);return}
+  if(t.closest("#checkUpd")){toast("檢查中…");otaAt=0;otaCheck();checkUpdate(true);return}
   const so=t.closest("[data-sort]");if(so&&so.dataset.sort){const k=so.dataset.sort;sortSt=sortSt.k!==k?{k,d:-1}:sortSt.d===-1?{k,d:1}:{k:"",d:0};ovKind==="indlist"?renderOv():render();return}
   const tb=t.closest("[data-tab]");if(tb){go(tb.dataset.tab);return}
   const sub=t.closest("[data-sub]");if(sub){if(sub.dataset.sub==="holds"){gSel="h:";store.set("gSel",gSel);go("watch");return}openOv(sub.dataset.sub);return}
@@ -1819,14 +1844,25 @@ async function refreshRT(){
   if(rtAgain)refreshRT();   // 等待期間要看的股票變了（例如推薦名單剛到），馬上補抓
 }
 // 建議買進、自選只需要台指近一筆；美股和其他期貨在行情頁才抓
-async function refreshIntl(){const full=tab==="intl"||tab==="market";if(!full&&Date.now()-usAt>3e5)loadUS().then(redraw);   // 建議買進頁的美股：5 分鐘抓一次，不擋其他資料
-  await Promise.all([full?loadUS():null,loadFutures(!full)]);if(!ovKind&&(tab==="intl"||tab==="suggest"||tab==="market"||tab==="watch"))rerender()}
+const inBusy={};let inTry=0,inRe=null;
+async function refreshIntl(){
+  if(navigator.onLine===false)return;
+  const full=tab==="intl"||tab==="market";
+  if(inBusy[full]&&Date.now()-inBusy[full]<20000)return;     // 上一輪還沒回來就不再疊加，避免越塞越慢
+  inBusy[full]=Date.now();
+  try{
+    if(!full&&Date.now()-usAt>3e5)loadUS().then(redraw);     // 建議買進頁的美股：5 分鐘抓一次，不擋其他資料
+    await Promise.all([full?loadUS():null,loadFutures(!full)]);
+  }finally{inBusy[full]=0}
+  if(!ovKind&&(tab==="intl"||tab==="suggest"||tab==="market"||tab==="watch"))rerender();
+  clearTimeout(inRe);
+  if([status.fut,full&&status.us].some(x=>x&&!x.ok)){inTry++;if(inTry<=6)inRe=setTimeout(()=>{if(!document.hidden)refreshIntl()},[5,10,20,40,60,120][inTry-1]*1000)}else inTry=0}
 function schedule(){clearInterval(timer);timer=setInterval(()=>{
   if(document.hidden||!S.auto)return;
   if(tab==="intl"){if(isNightOpen()||isTrading()||iSel.startsWith("us"))refreshIntl();return}
   if(!isTrading()&&!(idx.tse&&!idx.tse.stale)&&(tab==="suggest"||tab==="watch"||tab==="market")&&Date.now()-(window._idxTry||0)>60000){window._idxTry=Date.now();refreshRT()}
   if(isTrading()&&(tab==="watch"||tab==="home"||tab==="market"||tab==="pick"||tab==="suggest"||tab==="rise"||tab==="ai"||ovKind==="stock"||alerts.some(a=>a.on)))refreshRT();
-  if(tab==="suggest"&&(isNightOpen()||isTrading()))loadFutures(true).then(()=>{if(tab==="suggest"&&!ovKind)rerender()});
+  if(tab==="suggest"&&(isNightOpen()||isTrading()))refreshIntl();
 },S.int*1000)}
 /* 載入順序：手機裡有的先顯示（就算過期），主畫面優先，其他頁面用到才下載 */
 const LD={ai:loadAI,gran:loadGran,fund:loadFund,brk:loadBrk,daily:loadDaily,info:loadInfo,news:loadNews,mops:loadMops,flows:loadFlows,insti:loadInsti,marginS:loadMarginS};
@@ -1834,7 +1870,16 @@ const HAS={ai:()=>aiD,gran:()=>granD,fund:()=>fund.date,brk:()=>brkD,daily:()=>d
 const PUT={ai:v=>aiD=v,gran:v=>granD=v,fund:v=>fund=v,brk:v=>brkD=v,daily:v=>daily=v,info:v=>info=v,news:v=>news=v,mops:v=>mops=v,flows:v=>flows=v,insti:v=>insti=v,marginS:v=>marginS=v};
 const TABN={suggest:["ai","gran","flows"],ai:["ai"],rise:["brk"],watch:["daily"],market:["daily","info","flows"]};
 const OVN={stock:["fund","gran","insti","marginS","info","daily","news","mops"],search:["daily","info"],ind:["info","daily"],indlist:["info","daily"],newlist:["info","daily"],otchist:["info"],news:["news"],mops:["mops","info"],gran:["gran"],dt:["daily"],alerts:["daily"],status:Object.keys(LD)};
-const ldAt={},ldRun={};
+const ldAt={},ldRun={},ldTry={},ldRe={};
+// 雲端每日資料下載失敗：自動重試（5 秒～5 分鐘，越等越久），不用切換頁面
+const AUTO=["ai","gran","brk","fund","daily","flows"];
+function retryLater(k){
+  if(!AUTO.includes(k))return;
+  if(status[k]&&status[k].ok&&HAS[k]()){ldTry[k]=0;return}
+  const n=ldTry[k]=(ldTry[k]||0)+1;clearTimeout(ldRe[k]);if(n>6)return;
+  ldRe[k]=setTimeout(()=>{if(!document.hidden&&navigator.onLine!==false)retryNow(k)},[5,10,20,45,120,300][n-1]*1000)}
+function retryNow(k){delete ldAt[k];need([k])}
+function retryBad(){for(const k of AUTO)if(ldTry[k]>0){ldTry[k]=0;retryNow(k)}}
 function hydrate(k){if(HAS[k]())return;const c=store.get("c_"+k,null);if(c&&c.v)try{PUT[k](c.v)}catch(e){}}
 function redraw(){if(ovKind&&ovKind!=="stock"){if(OVN[ovKind])keepScroll(renderOv)}else rerender()}
 function need(keys,force){
@@ -1843,7 +1888,7 @@ function need(keys,force){
     if(ldRun[k])return ldRun[k];
     if(!force&&ldAt[k]&&Date.now()-ldAt[k]<3e5&&HAS[k]())return null;
     const go1=async()=>{await LD[k](force)};
-    return ldRun[k]=go1().finally(()=>{ldAt[k]=Date.now();delete ldRun[k];redraw()});
+    return ldRun[k]=go1().finally(()=>{ldAt[k]=Date.now();delete ldRun[k];retryLater(k);redraw()});
   }))}
 let idleT=null;
 async function boot(force){
@@ -1853,9 +1898,9 @@ async function boot(force){
   rerender();
 }
 let bootAt=0;
-document.addEventListener("visibilitychange",()=>{if(document.hidden)return;if(Date.now()-bootAt<60000)refreshRT();else{bootAt=Date.now();boot(false)}});
+document.addEventListener("visibilitychange",()=>{if(document.hidden)return;inTry=0;if(Date.now()-bootAt<60000){refreshRT();if(status.fut&&!status.fut.ok)refreshIntl()}else{bootAt=Date.now();boot(false)}retryBad();otaCheck()});
 // 網路斷掉／恢復（換基地台、Wi-Fi 切行動網路）：恢復後馬上重連，不等下一輪
-window.addEventListener("online",()=>{misFail=0;misUntil=0;rtTry=0;rtBusy=false;setTimeout(()=>{bootAt=Date.now();boot(false)},500)});
+window.addEventListener("online",()=>{misFail=0;misUntil=0;futFail=0;futUntil=0;rtTry=0;inTry=0;rtBusy=false;setTimeout(()=>{bootAt=Date.now();boot(false);retryBad();otaCheck()},500)});
 window.addEventListener("offline",()=>rerender());
 // 清理舊版留在手機裡的逐月 K 線快取（現在改用 K 線檔），只留最近 120 筆
 try{const ks=[];for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(/^h_/.test(k))ks.push(k)}if(ks.length>120){ks.sort((a,b)=>a.slice(-6).localeCompare(b.slice(-6)));ks.slice(0,ks.length-120).forEach(k=>localStorage.removeItem(k))}}catch(e){}
@@ -1872,6 +1917,30 @@ function otaReady(v){otaPending=true;
 document.addEventListener("visibilitychange",()=>{if(document.hidden&&otaPending)otaApply()});
 if(store.get("otaJust",0)){store.del("otaJust");setTimeout(()=>toast("已自動更新到新版介面 v"+(window.__OTA_V||UI_V)),800)}
 window.__onOtaReady=otaReady;if(window.__otaReady)otaReady(window.__otaReady);
+// 載入器只在開啟時檢查一次；當下網路不好就更新不到，所以這裡每 10 分鐘、切回 App、網路恢復時再檢查
+const lsG=k=>{try{return localStorage.getItem(k)}catch(e){return null}};
+// 載入器記的版本和實際介面不同（下載時版本號新、內容還是舊的）→ 改回實際版本，下次才會重抓
+if(window.__OTA_V&&window.__OTA_V!==UI_V){try{localStorage.setItem("ota_v",String(UI_V))}catch(e){}window.__OTA_V=UI_V}
+async function getText(url){
+  if(NH()){const r=await withTO(NH().request({url,method:"GET",headers:hdrs(url),responseType:"text",connectTimeout:15000,readTimeout:25000}),30000);if(r.status<200||r.status>=300)throw new Error("HTTP "+r.status);return typeof r.data==="string"?r.data:JSON.stringify(r.data)}
+  const r=await withTO(fetch(url,{headers:hdrs(url),cache:"no-store"}),30000);if(!r.ok)throw new Error("HTTP "+r.status);return withTO(r.text(),30000)}
+async function repoFile(f){
+  try{return await getText("https://raw.githubusercontent.com/magic018076-code/stock-app/main/www/"+f+"?t="+Date.now())}
+  catch(e){return getText("https://api.github.com/repos/magic018076-code/stock-app/contents/www/"+f+"?ref=main")}}
+let otaAt=Date.now(),otaRun=false;
+async function otaCheck(){
+  if(window.__OTA_V===undefined||otaPending||otaRun||navigator.onLine===false||Date.now()-otaAt<6e4)return;
+  otaRun=true;otaAt=Date.now();
+  try{
+    let j=JSON.parse((await repoFile("ota.json")).trim());if(typeof j==="string")j=JSON.parse(j);
+    const v=+j.v||0;
+    if(v>UI_V&&String(v)!==lsG("ota_bad")){
+      const h=await repoFile("app.html");
+      if(h.includes("const UI_V="+v+";")&&/<\/html>\s*$/.test(h)){   // 版本對、檔案完整才存
+        localStorage.setItem("ota_html",h);localStorage.setItem("ota_v",String(v));otaReady(v)}}
+  }catch(e){}
+  otaRun=false}
+setInterval(()=>{if(!document.hidden)otaCheck()},6e5);
 </script>
 </body>
 </html>
