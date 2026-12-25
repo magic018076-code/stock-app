@@ -194,6 +194,8 @@ nav button.pk svg{stroke:var(--acc)}
 .capr{display:flex;align-items:center;gap:6px;padding:4px 12px 8px;font-size:.78rem;color:var(--mute);overflow-x:auto}.capr button{flex:none;border:1px solid #3a3d44;border-radius:12px;padding:2px 9px;font-size:.78rem;color:#ccc}.capr button.on{border-color:var(--acc);color:var(--acc)}.capr span{flex:none}
 .btbox tr[data-code]{cursor:pointer}
 .scb{display:inline-grid;place-items:center;min-width:34px;height:24px;border-radius:6px;color:#fff;font-weight:700;font-size:.9rem;margin-right:2px}
+.form input[type=date]{background:#14161a;color:#fff;border:1px solid #444;border-radius:8px;padding:10px 12px;font:inherit;color-scheme:dark}#plOk,#plNo{text-align:center;justify-content:center}
+.plb{border:1px solid #6b5420;color:#ffd27a;border-radius:7px;padding:6px 12px;font-size:.8rem;background:none;flex:none}.sgs .plb{margin-left:auto}.plr{display:flex;justify-content:flex-end;margin-top:6px}
 .sgg{display:grid;grid-template-columns:1.6fr 1fr 1fr 1fr;gap:4px;margin-top:8px;background:#111317;border-radius:8px;padding:6px 8px}
 .sgg div{display:flex;flex-direction:column;min-width:0}.sgg span{font-size:.7rem;color:var(--mute);white-space:nowrap}.sgg b{font-size:.9rem;font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap}
 .tg em{font-style:normal;color:var(--acc)}
@@ -293,7 +295,7 @@ function openUrl(u){try{if(window.Capacitor&&Capacitor.Plugins.Browser){Capacito
 const IND={"01":"水泥","02":"食品","03":"塑膠","04":"紡織纖維","05":"電機機械","06":"電器電纜","08":"玻璃陶瓷","09":"造紙","10":"鋼鐵","11":"橡膠","12":"汽車","14":"建材營造","15":"航運","16":"觀光餐旅","17":"金融保險","18":"貿易百貨","19":"綜合","20":"其他","21":"化學","22":"生技醫療","23":"油電燃氣","24":"半導體","25":"電腦及週邊","26":"光電","27":"通信網路","28":"電子零組件","29":"電子通路","30":"資訊服務","31":"其他電子","32":"文化創意","33":"農業科技","34":"電子商務","35":"綠能環保","36":"數位雲端","37":"運動休閒","38":"居家生活","80":"管理股票","91":"存託憑證"};
 const indName=v=>{v=String(v??"").trim();if(!v)return"";return IND[v.padStart(2,"0")]||v};
 
-const UI_V=74; // 介面版本，要和 ota.json 一致
+const UI_V=75; // 介面版本，要和 ota.json 一致
 /* ===== 狀態 ===== */
 let S=Object.assign({swap:false,auto:true,int:10,fs:"m"},store.get("settings",{}));
 if(S.int===20&&!S.intSet)S.int=10; // 舊預設 20 秒改成 10 秒（使用者自己選過的不動）
@@ -781,25 +783,27 @@ function sugAI(x){
 const byOrd=(p,q)=>(p[0].ord||999)-(q[0].ord||999)||q[0].raw-p[0].raw;
 function sugList(){
   const o={s:[],b:[],w:[]};if(!aiD)return o;const od=buyOrder();
-  for(const x of aiD.items)if(x.tier&&o[x.tier]&&(!SGC||catOf(x)===SGC)){const n=od[x.c];o[n?n<=BUYN?"s":n<=25?"b":"w":x.tier].push([x,sugAI(x)])}
+  for(const x of aiD.items)if(x.tier&&o[x.tier]&&!(holds[x.c]&&holds[x.c].pl)&&(!SGC||catOf(x)===SGC)){const n=od[x.c];o[n?n<=BUYN?"s":n<=25?"b":"w":x.tier].push([x,sugAI(x)])}
   for(const k in o)o[k].sort((p,q)=>(p[1].st[2]>=2)-(q[1].st[2]>=2)||byOrd(p,q)); // 取消的排到最後
   return o;
 }
 const BUYN=10;
 function buyOrder(){const m={};let n=0;if(!aiD)return m;
-  const T={s:0,b:1,w:2},all=aiD.items.filter(x=>x.tier in T).map(x=>[x,sugAI(x)]).filter(z=>z[1].st[2]<2);
+  const T={s:0,b:1,w:2},all=aiD.items.filter(x=>x.tier in T&&!(holds[x.c]&&holds[x.c].pl)).map(x=>[x,sugAI(x)]).filter(z=>z[1].st[2]<2);
   all.sort((p,q)=>(p[0].ord&&q[0].ord?0:T[p[0].tier]-T[q[0].tier])||byOrd(p,q)).forEach(z=>{m[z[0].c]=++n});
   return m}
-function orderBox(od){const T=aiD.items.filter(x=>od[x.c]&&od[x.c]<=BUYN);if(!T.length)return "";
+function orderBox(od){const hv=planCodes().length,sl=slotN();
+  if(!sl)return `<div class="foot" style="padding:8px 12px;border-bottom:1px solid var(--line)"><b style="color:#ffd27a">你已經有 ${hv} 檔，先不要再買。</b>最多同時 ${BUYN} 檔，賣掉之後再照順序補。</div>`;
+  const T=aiD.items.filter(x=>od[x.c]&&od[x.c]<=sl);if(!T.length)return "";
   const e=T.filter(x=>+x.ic>=24&&+x.ic<=31).length,sum=T.reduce((a,x)=>{const v=sugAI(x);return a+(v.lots>0?v.lots*1000:v.sh)*x.px},0)/1e4;
-  return `<div class="foot" style="padding:8px 12px;border-bottom:1px solid var(--line)"><b style="color:#ffd27a">照 1、2、3 的順序買，最多 ${BUYN} 檔。</b>前 ${T.length} 檔全買約 ${F(sum,0)} 萬，占資金 ${F(sum/(S.cap||100)*100,0)}%。${e>=6?`<br><span style="color:#ff9b7a">⚠ 其中 ${e} 檔是電子股，大跌時會一起跌，停損一定要守。</span>`:""}<br>已經有持股時，只補到 ${BUYN} 檔為止。順序＝模型排名，再把近 20 天跌比較多的往前排。${(r=>r&&r.n?`20 年回測（已扣成本）：年化 ${F(r.cagr,1)}%、最大回檔 ${F(r.mdd,0)}%，不代表未來。`:"")((((aiD.plan||{}).valid||{}).port||{})["recslip/10"])}</div>`}
+  return `<div class="foot" style="padding:8px 12px;border-bottom:1px solid var(--line)"><b style="color:#ffd27a">${hv?`你已經有 ${hv} 檔，還可以照順序買 ${sl} 檔。`:`照 1、2、3 的順序買，最多 ${BUYN} 檔。`}</b>前 ${T.length} 檔全買約 ${F(sum,0)} 萬，占資金 ${F(sum/(S.cap||100)*100,0)}%。${e>=3&&e>=T.length*.6?`<br><span style="color:#ff9b7a">⚠ 其中 ${e} 檔是電子股，大跌時會一起跌，停損一定要守。</span>`:""}<br>買了之後按「我買了」，App 會幫你盯停損和第 ${PLHOLD} 天賣出。順序＝模型排名，再把近 20 天跌比較多的往前排。${(r=>r&&r.n?`20 年回測（已扣成本）：年化 ${F(r.cagr,1)}%、最大回檔 ${F(r.mdd,0)}%，不代表未來。`:"")((((aiD.plan||{}).valid||{}).port||{})["recslip/10"])}</div>`}
 let sugOd={};
 function sugCard([x,v]){
   const r=rt[x.c],lv=r&&!r.stale&&isFinite(r.pct),ch=lv?r.pct:x.ch,k=ch>0?"up":ch<0?"down":"flat",d=p=>F(p,pxD(p)),ind=(x.ic&&IND[x.ic])||"",off=v.st[2]>=2;
-  return `<div class="lc sg" data-code="${x.c}" style="${off?"opacity:.55":""}"><div class="r1"><span class="scb" style="background:${!sugOd[x.c]?"#333":sugOd[x.c]<=BUYN?"#e8322a":"#555"}">${sugOd[x.c]||"—"}</span><b>${esc(x.n)}</b><span class="cd">${x.c}${ind?"・"+esc(ind):""}</span><span class="px ${k}">${d(v.px)}</span><span class="pc ${k}">${ch>0?"+":""}${F(ch,2)}%</span></div>
+  return `<div class="lc sg" data-code="${x.c}" style="${off?"opacity:.55":""}"><div class="r1"><span class="scb" style="background:${!sugOd[x.c]?"#333":sugOd[x.c]<=slotN()?"#e8322a":"#555"}">${sugOd[x.c]||"—"}</span><b>${esc(x.n)}</b><span class="cd">${x.c}${ind?"・"+esc(ind):""}</span><span class="px ${k}">${d(v.px)}</span><span class="pc ${k}">${ch>0?"+":""}${F(ch,2)}%</span></div>
    <div class="sgs"><span class="aib" style="border-color:${v.st[1]};color:${v.st[1]};margin:0">${v.st[0]}</span><span>開盤買進，高於 <b>${d(v.nc)}</b> 不追</span></div>
    <div class="sgg" style="grid-template-columns:repeat(${v.tgt?4:3},1fr)"><div><span>參考價</span><b>${d(x.px)}</b></div><div><span>停損 ${F(v.dn,0)}%</span><b class="down">${d(v.stop)}</b></div>${v.tgt?`<div><span>目標 +${F(v.up,0)}%</span><b class="up">${d(v.tgt)}</b></div>`:""}<div><span>${S.cap||100} 萬資金買</span><b>${v.lots>0?v.lots+" 張":fmtC(v.sh,0)+" 股"}（${F((v.lots>0?v.lots*1000:v.sh)*x.px/1e4,1)}萬）</b></div></div>
-   ${sugMore(x)}</div>`;
+   ${sugMore(x)}${off?"":`<div class="plr"><button class="plb" data-buy="${x.c}">我買了</button></div>`}</div>`;
 }
 // 大盤急跌警示：等權指數的年線下彎超過 1%（20 年資料：這時綠燈進場平均幾乎不賺，例如 2008、2011、2015），張數減半
 const crashOn=()=>!!(aiD&&aiD.crash&&aiD.crash.on);
@@ -918,6 +922,7 @@ function renderSuggest(){
   ex+=`<details class="btbox"><summary>📋 推薦追蹤：${ts.all&&ts.all.n?`${ts.all.n} 筆，賺錢 ${F(ts.all.win,0)}%，平均 <b class="${cls(ts.all.avg)}">${pct(ts.all.avg,1)}</b>（同期 0050 ${pct(ts.all.b,1)}）`:ts.n?`已結束 ${ts.n} 筆，平均 ${pct(ts.avg,1)}`:"開始記錄中"}</summary>${trackBox(tk)}
    <div class="foot" style="padding:6px 0">從 ${esc(ts.since||aiD.date)} 起，每天的「優先買進」和「候補」都會記下來，之後用實際走勢對答案（照同一套計畫，已扣成本）。</div>
    ${(tk.list||[]).length?`<table><tr><th>推薦日・股票</th><th>結果</th><th>報酬</th></tr>${tk.list.slice(0,60).map(e=>`<tr data-code="${e.c}"><td>${e.d.slice(5)} ${esc(e.n)}${e.t==="s"?" ★":""}</td><td class="${ST_COL[e.st]||""}">${e.st}${e.days?" "+e.days+"天":""}</td><td class="${cls(e.ret)}">${typeof e.ret==="number"?pct(e.ret,1):"—"}</td></tr>`).join("")}</table>`:""}</details>`;
+  h+=planBox();
   h+=`<div class="seg">${[["s","優先買進"],["b","候補"],["w","其他觀察"]].map(([k,t])=>`<button data-sgv="${k}" class="${SGV===k?"on":""}">${t}<small>${L[k].length}</small></button>`).join("")}</div>`;
   h+=`<div class="capr"><span>我的資金</span>${[30,50,100,200,500].map(c=>`<button data-cap="${c}" class="${(S.cap||100)===c?"on":""}">${c}萬</button>`).join("")}</div>
    <div class="foot" style="padding:0 12px 8px">最多同時 10 檔・每檔最多賠總資金 ${riskPct()*100}%${crashOn()?"（急跌警示，已減半）":smallOnly()?"（小量，已減半）":""}・跌破停損就賣・最多抱 ${P.hold||20} 天</div>`;
@@ -1064,6 +1069,59 @@ function checkAlerts(){
   if(fired.length){saveA();const a=fired[0];$("alertText").textContent=`🔔 ${nameOf(a.c)} ${a.op===">="?"漲到":"跌到"} ${a.px}（現價 ${F(a.hitPx,pxD(a.hitPx))}）`+(fired.length>1?` 等 ${fired.length} 則`:"");$("alertBox").classList.add("on");try{navigator.vibrate&&navigator.vibrate([200,100,200])}catch(e){}}
 }
 $("alertOk").onclick=()=>$("alertBox").classList.remove("on");
+
+/* ===== 照計畫持股：買進後盯停損、數天數、提醒賣出 =====
+   holds[c].pl＝{sd 訊號日, spx 訊號日收盤, stop 停損價, bd 買進日}；賣出規則和 20 年回測相同：碰停損就賣，最多抱 20 個交易日 */
+let sold=store.get("sold",[]);
+const PLHOLD=20,planCodes=()=>Object.keys(holds).filter(c=>holds[c].pl),kTry={};
+const slotN=()=>Math.max(0,BUYN-planCodes().length);
+function planOf(c){
+  const h=holds[c],P=h.pl,K=kfMem[c]&&kfMem[c].d,r=rt[c],lv=r&&!r.stale&&isFinite(r.z)&&/^\d{8}$/.test(String(r.d||"")),ld=lv?kd(r.d):"";
+  // 除權息後還原價會變，停損跟著等比例調整
+  const b0=K&&K.find(b=>b[0]===P.sd),k=b0&&P.spx&&b0[4]/P.spx>.4&&b0[4]/P.spx<=1.02?b0[4]/P.spx:1,stop=rTick(P.stop*k);
+  const ds=K?K.map(b=>b[0]):((aiD&&aiD.bh)||[]).map(b=>kd(b[0]));
+  let n=ds.filter(x=>x>=P.bd).length;if(ld>=P.bd&&ld>(ds[ds.length-1]||""))n++;
+  // 買進當天只看收盤（盤中低點可能在買進之前），之後每天看最低價；沒開 App 的日子也查得到
+  let hit="";if(K)for(const b of K)if(b[0]>=P.bd&&(b[0]>P.bd?b[3]:b[4])<=P.stop*k){hit=b[0];break}
+  if(!hit&&lv&&ld>=P.bd&&(r.z<=stop||(ld>P.bd&&isFinite(r.l)&&r.l>0&&r.l<=stop)))hit=ld;
+  const st=hit?["碰到停損，賣出",3]:n>PLHOLD?["已超過 "+PLHOLD+" 天，賣出",3]:n===PLHOLD?["第 "+PLHOLD+" 天，今天收盤前賣出",3]:n>=PLHOLD-2?["快到期，第 "+PLHOLD+" 天要賣",2]:n===0?["等開盤",0]:["續抱",0];
+  return {n,stop,hit,st}}
+// 需要歷史最低價才能判斷沒開 App 的日子有沒有碰停損
+function planLoad(){for(const c of planCodes())if(!kfMem[c]){const k=store.get("kf_"+c,null);if(k&&k.v)kfMem[c]=k.v}
+  for(const c of planCodes())if(!(kfMem[c]&&kfS[c]===kStamp())&&Date.now()-(kTry[c]||0)>12e4){kTry[c]=Date.now();loadKFile(c).then(redraw,()=>{})}}
+function planBox(){
+  const L=planCodes();if(!L.length&&!sold.length)return "";planLoad();
+  const A=L.map(c=>[c,planOf(c),holdCalc(c)]).sort((a,b)=>b[1].st[1]-a[1].st[1]||b[1].n-a[1].n),bad=A.filter(a=>a[1].st[1]>=3).length;
+  const row=([c,v,r])=>{const k=cls(r.pl),hot=v.st[1]>=3,col=hot?"#ff6b6b":v.st[1]===2?"#ffb020":"#7fb3ff",f=x=>F(x,pxD(x));
+    return `<div class="lc pl" data-code="${c}" style="content-visibility:visible;${hot?"background:#2a1010":""}"><div class="r1"><b>${esc(nameOf(c))}</b><span class="cd">${c}</span><span class="px ${cls(r.q.ch)}">${f(r.q.px)}</span><span class="pc ${k}">${r.ret>0?"+":""}${F(r.ret,1)}%</span></div>
+     <div class="sgs"><span class="aib" style="border-color:${col};color:${col};margin:0">${v.st[0]}</span><span>停損 <b>${f(v.stop)}</b>${v.hit?"（"+v.hit.slice(5)+" 碰到）":""}・第 <b>${v.n}</b>/${PLHOLD} 天</span><button class="plb" data-sold="${c}">賣掉了</button></div></div>`};
+  const w=sold.filter(x=>x.pl>0).length,sum=sold.reduce((a,x)=>a+x.pl,0),cst=sold.reduce((a,x)=>a+x.cost*x.qty,0);
+  return `<div class="sec"><span>我照計畫買的・${L.length} 檔</span><span>${bad?`<b style="color:#ff6b6b">${bad} 檔該賣</b>`:L.length?"都可以續抱":""}</span></div>`+A.map(row).join("")+
+   (sold.length?`<details class="btbox"><summary>已賣出 ${sold.length} 筆・賺錢 ${w} 筆・<b class="${cls(sum)}">${sum>0?"+":""}${fmtC(sum,0)} 元</b>（${pct(sum/cst*100,1)}）</summary><table><tr><th>賣出日・股票</th><th>買 → 賣</th><th>損益</th></tr>${sold.slice(-60).reverse().map(x=>`<tr><td>${x.d.slice(5)} ${esc(x.n)}</td><td>${F(x.cost,pxD(x.cost))} → ${F(x.px,pxD(x.px))}</td><td class="${cls(x.pl)}">${x.pl>0?"+":""}${fmtC(x.pl,0)}</td></tr>`).join("")}</table></details>`:"")}
+function planSheet(kind,c){
+  const x=aiD&&aiD.items.find(y=>y.c===c),q=quote(c),h=holds[c],buy=kind==="buy";if(buy&&!x||!buy&&!h)return;
+  const v=buy?sugAI(x):null,px=isFinite(q.px)?q.px:buy?x.px:h.cost,sh=buy?(v.lots>0?v.lots*1000:v.sh):h.qty;
+  $("sheet").innerHTML=`<div style="padding:12px"><b style="font-size:1.05rem">${buy?"我買了":"我賣掉了"} ${esc(nameOf(c))} ${c}</b>
+   <div class="form" style="padding:12px 0 6px"><label>${buy?"買":"賣"}進價格</label><input type="text" inputmode="decimal" id="plPx" value="${px}"></div>
+   <div class="form" style="padding:6px 0"><label>股數</label><input type="text" inputmode="numeric" id="plQty" value="${sh||""}" ${buy?"":"disabled"}></div>
+   <div class="form" style="padding:6px 0"><label>${buy?"買進":"賣出"}日期</label><input type="date" id="plD" value="${today()}" max="${today()}"></div>
+   <div class="foot" style="padding:4px 0 10px">${buy?`停損 ${F(v.stop,pxD(v.stop))}：碰到就會提醒賣出；最多抱 ${PLHOLD} 個交易日。`+(h?`<br><b style="color:#ffb020">已經有這檔庫存 ${fmtC(h.qty,0)} 股，儲存後會改成上面的股數和價格。</b>`:""):"記下來之後，會從庫存移到「已賣出」。"}<br>只是記錄在這支手機裡，不會真的下單。</div>
+   <div class="form" style="padding:0"><button class="b acc" id="plOk" style="flex:1">儲存</button><button class="b" id="plNo">取消</button></div></div>`.replace("賣進價格","賣出價格");
+  $("sheet").dataset.kind="plan";$("mask").classList.add("on");const close=()=>$("mask").classList.remove("on");
+  $("plNo").onclick=close;
+  $("plOk").onclick=()=>{
+    const p=num($("plPx").value),n=Math.floor(num($("plQty").value)),d=$("plD").value||today();if(!(p>0&&n>0))return toast("請輸入價格和股數");
+    if(buy){if(p<=v.stop)return toast("買進價已低於停損價，照計畫不該買");
+      holds[c]={qty:n,cost:p,pl:{sd:aiD.date,spx:x.px,stop:x.stop,bd:d}};saveH();toast("已記錄，會幫你盯停損和天數")}
+    else{if(d<((h.pl||{}).bd||""))return toast("賣出日期早於買進日期");
+      const fee=S.fee!==false,cost=h.qty*h.cost*(fee?1.001425:1),net=h.qty*p*(fee?1-0.001425-(/^00/.test(c)?0.001:0.003):1);
+      sold.push({c,n:nameOf(c),qty:h.qty,cost:h.cost,px:p,d,bd:(h.pl||{}).bd||"",pl:Math.round(net-cost)});store.set("sold",sold);delete holds[c];saveH();toast("已移到「已賣出」")}
+    close();ovKind?rerender():keepScroll(render);if(buy)planLoad()}}
+// 該賣的每檔每天提醒一次（App 開著時）
+function planAlert(){
+  const seen=store.get("plSeen",{}),t=today(),L=planCodes().filter(c=>seen[c]!==t&&planOf(c).st[1]>=3);if(!L.length||$("alertBox").classList.contains("on"))return;
+  L.forEach(c=>seen[c]=t);for(const c in seen)if(seen[c]!==t)delete seen[c];store.set("plSeen",seen);
+  $("alertText").textContent=`🔔 ${nameOf(L[0])}：${planOf(L[0]).st[0]}`+(L.length>1?`（另外 ${L.length-1} 檔也該賣）`:"");$("alertBox").classList.add("on");try{navigator.vibrate&&navigator.vibrate([200,100,200])}catch(e){}}
 
 /* ===== K 線圖 ===== */
 let kMode=store.get("kMode","d"),kSel=-1;
@@ -1244,7 +1302,7 @@ function openSheet(kind){
   }
   $("sheet").innerHTML=h;$("sheet").dataset.kind=kind;$("mask").classList.add("on");
 }
-$("mask").onclick=e=>{const b=e.target.closest("[data-sel]");if(b){const k=$("sheet").dataset.kind;if(k.startsWith("lb:")){const f=k.slice(3),v=b.dataset.sel;LBF[f]=["mkt","sort","fx","cat"].includes(f)?v:+v;store.set("lbF",LBF);$("mask").classList.remove("on");render();return}if(k==="watch"){gSel=b.dataset.sel;store.set("gSel",gSel);sortSt={k:"",d:0}}else{iSel=b.dataset.sel;store.set("iSel",iSel)}render();if(k==="watch")refreshRT();if(k==="intl")refreshIntl()}$("mask").classList.remove("on")};
+$("mask").onclick=e=>{if($("sheet").dataset.kind==="plan"){if(e.target===$("mask"))$("mask").classList.remove("on");return}const b=e.target.closest("[data-sel]");if(b){const k=$("sheet").dataset.kind;if(k.startsWith("lb:")){const f=k.slice(3),v=b.dataset.sel;LBF[f]=["mkt","sort","fx","cat"].includes(f)?v:+v;store.set("lbF",LBF);$("mask").classList.remove("on");render();return}if(k==="watch"){gSel=b.dataset.sel;store.set("gSel",gSel);sortSt={k:"",d:0}}else{iSel=b.dataset.sel;store.set("iSel",iSel)}render();if(k==="watch")refreshRT();if(k==="intl")refreshIntl()}$("mask").classList.remove("on")};
 
 /* ===== 首頁 ===== */
 /* ===== 首頁功能選單（大圖示） ===== */
@@ -1713,7 +1771,7 @@ function alertHTML(c,q){
    ${my.length?`<div style="padding:0 9px 8px">${my.map(a=>`<span class="chip" style="${a.on?"":"opacity:.5"}">${a.op===">="?"漲到":"跌到"} ${a.px}${a.on?"":"（已觸發 "+esc(a.hitAt||"")+"）"} <span data-adel="${alerts.indexOf(a)}" style="color:#ff6b6b;margin-left:4px">✕</span></span>`).join("")}</div>`:""}`;
 }
 function bindStockForms(c){
-  if($("hSave"))$("hSave").onclick=()=>{const qty=num($("hQty").value),cost=num($("hCost").value);if(!(qty>0&&cost>0))return toast("請輸入股數與成本");holds[c]={qty,cost};saveH();toast("已儲存庫存");renderStock()};
+  if($("hSave"))$("hSave").onclick=()=>{const qty=num($("hQty").value),cost=num($("hCost").value);if(!(qty>0&&cost>0))return toast("請輸入股數與成本");holds[c]={...holds[c],qty,cost};saveH();toast("已儲存庫存");renderStock()};
   if($("hDel"))$("hDel").onclick=()=>{delete holds[c];saveH();toast("已刪除庫存");renderStock()};
   const addA=op=>{const px=num($("aPx").value);if(!(px>0))return toast("請輸入目標價");alerts.push({c,op,px,on:true});saveA();toast(`已設定：${op===">="?"漲到":"跌到"} ${px} 提醒`);renderStock()};
   if($("aUp"))$("aUp").onclick=()=>addA(">=");if($("aDn"))$("aDn").onclick=()=>addA("<=");
@@ -1752,6 +1810,7 @@ document.addEventListener("click",e=>{
   const gr=t.closest("[data-grn]");if(gr){GRN=+gr.dataset.grn;store.set("grn",GRN);if(ovKind==="gran"){renderOv();$("ovBody").scrollTop=0}return}
   const tl=t.closest("[data-tile]");if(tl){if(ovKind==="stock"&&tl.dataset.tile==="gran"){openOv("gran");return}tileGo(tl.dataset.tile);return}
   if(t.closest("#tbEdit")){openOv("edit");return}
+  const pb=t.closest("[data-buy]"),ps=t.closest("[data-sold]");if(pb||ps){planSheet(pb?"buy":"sold",pb?pb.dataset.buy:ps.dataset.sold);return}
   if(t.closest("#checkUpd")){toast("檢查中…");otaAt=0;otaCheck();checkUpdate(true);return}
   const so=t.closest("[data-sort]");if(so&&so.dataset.sort){const k=so.dataset.sort;sortSt=sortSt.k!==k?{k,d:-1}:sortSt.d===-1?{k,d:1}:{k:"",d:0};ovKind==="indlist"?renderOv():render();return}
   const tb=t.closest("[data-tab]");if(tb){go(tb.dataset.tab);return}
@@ -1818,7 +1877,7 @@ document.addEventListener("touchend",()=>{touching=false;scrollAt=Date.now()},{p
 document.addEventListener("touchcancel",()=>{touching=false},{passive:true,capture:true});
 document.addEventListener("scroll",e=>{if(e.target&&e.target.classList&&e.target.classList.contains("main"))scrollAt=Date.now()},{passive:true,capture:true});
 function keepScroll(fn){const el=ovKind?$("ovBody"):$("main"),y=el?el.scrollTop:0;fn();if(el&&el.scrollTop!==y)el.scrollTop=y}
-function rerender(){checkAlerts();dtTick();const ae=document.activeElement;if(ae&&ae.tagName==="INPUT"&&$("ov").contains(ae))return;
+function rerender(){checkAlerts();if(aiD)planAlert();dtTick();const ae=document.activeElement;if(ae&&ae.tagName==="INPUT"&&$("ov").contains(ae))return;
   if(kFull)return drawK(); // 全螢幕 K 線只更新圖
   if(busyScroll()){if(!rrPending){rrPending=true;const w=()=>{if(busyScroll())return setTimeout(w,250);rrPending=false;rerender()};setTimeout(w,250)}return}
   keepScroll(()=>{if(!ovKind)render();else if(ovKind==="stock")renderStock();else if(ovKind==="dt")renderOv()})}
