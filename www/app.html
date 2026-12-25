@@ -293,7 +293,7 @@ function openUrl(u){try{if(window.Capacitor&&Capacitor.Plugins.Browser){Capacito
 const IND={"01":"水泥","02":"食品","03":"塑膠","04":"紡織纖維","05":"電機機械","06":"電器電纜","08":"玻璃陶瓷","09":"造紙","10":"鋼鐵","11":"橡膠","12":"汽車","14":"建材營造","15":"航運","16":"觀光餐旅","17":"金融保險","18":"貿易百貨","19":"綜合","20":"其他","21":"化學","22":"生技醫療","23":"油電燃氣","24":"半導體","25":"電腦及週邊","26":"光電","27":"通信網路","28":"電子零組件","29":"電子通路","30":"資訊服務","31":"其他電子","32":"文化創意","33":"農業科技","34":"電子商務","35":"綠能環保","36":"數位雲端","37":"運動休閒","38":"居家生活","80":"管理股票","91":"存託憑證"};
 const indName=v=>{v=String(v??"").trim();if(!v)return"";return IND[v.padStart(2,"0")]||v};
 
-const UI_V=72; // 介面版本，要和 ota.json 一致
+const UI_V=73; // 介面版本，要和 ota.json 一致
 /* ===== 狀態 ===== */
 let S=Object.assign({swap:false,auto:true,int:10,fs:"m"},store.get("settings",{}));
 if(S.int===20&&!S.intSet)S.int=10; // 舊預設 20 秒改成 10 秒（使用者自己選過的不動）
@@ -497,6 +497,8 @@ async function cnyFut(){
   const t=new Date(sec*1000+8*3600e3).toISOString().slice(11,19).replace(/:/g,""),k=t>="084500"&&t<"140000"?"day":"night";
   return [k,{id:"TXF-近月",n:"台指近月",px,ref:px-ch,ch,pct:ch/(px-ch)*100,o:num(m["19"]),h:num(m["12"]),l:num(m["13"]),v:NaN,t,bs:NaN,as:NaN,spot:false,bk2:1}]}
 let futFail=0,futUntil=0,futSrc="";
+// 首頁的台指期：日盤優先；日盤抓不到時用夜盤並標明
+function txNear(){const f=a=>a.find(x=>!x.spot&&/^TXF/.test(x.id)&&isFinite(x.px)),q=f(fut.day);if(q)return ["台指近",q];const m=f(fut.night);return m?["台指夜",m]:["台指近",undefined]}
 async function loadFutures(lite){
   const out={day:[],night:[]};
   const main=async()=>{
@@ -1246,9 +1248,9 @@ $("mask").onclick=e=>{const b=e.target.closest("[data-sel]");if(b){const k=$("sh
 /* ===== 首頁功能選單（大圖示） ===== */
 // 頂端的大盤指數（點了看完整行情）
 function idxStrip(){
-  const t=tseIdx(),o=idx.otc,dn=fut.day.find(x=>!x.spot&&/^TXF/.test(x.id));
+  const t=tseIdx(),o=idx.otc,[dnN,dn]=txNear();
   const box=(n,q,d)=>{const k=q?cls(q.ch):"";return `<div data-tile="index"><span>${n}</span><b class="${k}">${q?F(q.z??q.px,d):"—"}</b><small class="${k}">${q&&isFinite(q.ch)?sg(q.ch)+F(q.ch,d)+"　"+F(Math.abs(q.pct),2)+"%":"&nbsp;"}</small></div>`};
-  return `<div class="mstrip">${box("加權指",t,2)+box("櫃買指",o,2)+box("台指近",dn,0)}</div>`+(rtInfo?`<div class="rtline">${isTrading()?"●":"○"} ${rtTag()}${isTrading()?"・每 "+S.int+" 秒更新":"・非交易時間"}</div>`:"")+errLine();
+  return `<div class="mstrip">${box("加權指",t,2)+box("櫃買指",o,2)+box(dnN,dn,0)}</div>`+(rtInfo?`<div class="rtline">${isTrading()?"●":"○"} ${rtTag()}${isTrading()?"・每 "+S.int+" 秒更新":"・非交易時間"}</div>`:"")+errLine();
 }
 function tileGo(k){
   const ov=["dt","gran","ind","alerts","news","mops","newlist","otchist","settings","status"];
@@ -1273,7 +1275,7 @@ function renderMarket(){
   }else h+=`<div class="sec"><span>低檔起漲雷達</span><span>讀取中…</span></div>`;
   h+=head(false);
   h+=`<div class="sec"><span>台股</span><span>${t?rocDate(t.d)+" "+t.t+(isTrading()?" 盤中":""):""}</span></div>`;
-  h+=ir("加權指",t,2)+ir("櫃買指",o,2)+ir("台指近",dn,0,'data-intl="day"')+ir("台指夜",nn,0,'data-intl="night"')+ir("小台近",mn,0,'data-intl="day"');
+  h+=ir("加權指",t,2)+ir("櫃買指",o,2)+(dn||!nn?ir("台指近",dn,0,'data-intl="day"'):"")+ir("台指夜",nn,0,'data-intl="night"')+(mn||futSrc!=="備援"?ir("小台近",mn,0,'data-intl="day"'):"");
   h+=`<div class="sec"><span>國際</span><span>${us[0]?esc(us[0].t):""}</span></div>`;
   for(const s of [".DJI",".IXIC",".SOX","TSM"]){const q=us.find(x=>x.sym===s);h+=ir((US.find(u=>u[0]===s)||[])[1],q,2,'data-intl="us"')}
   h+=`<div class="sec"><span>自選股・${esc(groups[0].name)}</span><span data-tab="watch">全部 ›</span></div>`;
@@ -1323,8 +1325,8 @@ function renderWatch(){
   setTB(g?g.name:p?p[1]:gSel==="p:low"?"低檔盤整":"自選報價",{dd:"watch",left:icBtn("tbHome","back"),right:icBtn("tbRef","ref")+(g?icBtn("tbEdit","edit"):"")});
   const codes=g?g.codes:presetCodes(gSel);
   let h=head(true);
-  {const t=tseIdx(),dn=fut.day.find(x=>!x.spot&&/^TXF/.test(x.id));
-   h+=(t?row({n:"加權指",px:t.z,ch:t.ch,pct:t.pct,d:2,attr:'data-tile="index"'}):"")+(dn?row({n:"台指近",px:dn.px,ch:dn.ch,pct:dn.pct,d:0,cd:0,attr:'data-intl="day"'}):"");}
+  {const t=tseIdx(),[dnN,dn]=txNear();
+   h+=(t?row({n:"加權指",px:t.z,ch:t.ch,pct:t.pct,d:2,attr:'data-tile="index"'}):"")+(dn?row({n:dnN,px:dn.px,ch:dn.ch,pct:dn.pct,d:0,cd:0,attr:'data-intl="day"'}):"");}
   h+=sortCodes(codes).map(stockRow).join("")||`<div class="empty">${g?"這個群組還沒有股票<br><br>按下方「加入自選」新增":"讀取中…"}</div>`;
   const live=codes.some(c=>rt[c]&&!rt[c].stale);
   h+=errLine()+`<div class="foot">${live?rtTag():daily.date?"收盤價 "+daily.date:""}${gSel==="p:low"?"・條件：盤整 "+mon(LBF.per)+"以上、振幅 "+LBF.amp+"%、"+(LBF.pos>=100?"位置不限":"一年位置 ≤"+LBF.pos+"%")+"（可在「低檔選股」調整）":!g?"・排行依前一交易日收盤":""}<br>點表頭「成交／漲跌／幅度」排序；點標題切換清單；右上角 ✎ 編輯清單。<br>名稱下方條狀：綠＝委賣量、紅＝委買量。</div>`;
@@ -1346,7 +1348,7 @@ function renderIntl(){
   }else{
     const night=iSel==="night",arr=(night?fut.night:fut.day).filter(x=>x.spot?/^TXF/.test(x.id)&&isFinite(night?x.ref:x.px):isFinite(x.px));
     const fb=x=>isFinite(x.bs)&&isFinite(x.as)&&(x.bs+x.as)?`<i><s style="flex:${x.as};background:#1c8f1c"></s><s style="flex:${x.bs};background:#b31414"></s></i>`:undefined;
-    h+=arr.map(x=>x.spot?(night?row({n:"加權收盤",px:x.ref,ch:NaN,pct:NaN}):row({n:"加權指",px:x.px,ch:x.ch,pct:x.pct})):row({n:x.n.replace("臺指期","台指").replace("小臺指","小台"),px:x.px,ch:x.ch,pct:x.pct,d:0,cd:0,bar:fb(x)})).join("")||`<div class="empty">讀取中…</div>`;
+    h+=arr.map(x=>x.spot?(night?row({n:"加權收盤",px:x.ref,ch:NaN,pct:NaN}):row({n:"加權指",px:x.px,ch:x.ch,pct:x.pct})):row({n:x.n.replace("臺指期","台指").replace("小臺指","小台"),px:x.px,ch:x.ch,pct:x.pct,d:0,cd:0,bar:fb(x)})).join("")||`<div class="empty">${futSrc==="備援"?(night?"夜盤":"日盤")+"報價暫時抓不到，可先看"+(night?"日盤":"夜盤"):"讀取中…"}</div>`;
     const n=arr.find(x=>!x.spot);
     h+=`<div class="foot">${night?(isNightOpen()?"● 夜盤交易中":"夜盤已收盤")+"。夜盤漲跌以當日日盤結算價為基準。":"日盤 08:45–13:45。"}${n&&n.t?" 最後成交 "+n.t.replace(/^(\d\d)(\d\d)(\d\d)$/,"$1:$2:$3"):""}<br>資料來源：${futSrc==="備援"?"鉅亨網（備援，只有近月是即時）":"臺灣期貨交易所"}。</div>`;
   }
