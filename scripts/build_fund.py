@@ -164,7 +164,9 @@ def update_rev():
         if time.time() - t0 > 600 or DEAD:
             print("  補月營收時間到或網站連不上，剩下的下次再補", flush=True)
             break
-        if len(rev.get(ym, {})) < 800:  # 沒有或太少就補（每月上市櫃約 1,800 家）
+        near = sorted(len(rev[k]) for k in want if k in rev and abs(want.index(k) - want.index(ym)) <= 6)
+        few = len(rev.get(ym, {})) < max(800, near[len(near) // 2] * .85 if near else 0)
+        if few and ym != want[0]:       # 沒有、太少、或明顯比前後幾個月少（只存到一個市場）就補；最近一個月還在陸續公布，不算
             try:
                 got = fetch_rev_month(ym)
                 if got:

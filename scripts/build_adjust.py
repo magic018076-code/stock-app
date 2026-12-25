@@ -43,15 +43,17 @@ def roc(s):
 
 
 def fetch_range(a, b):
-    """抓 a～b（date）期間的所有事件 → [(代號, 日期, 比例)]"""
-    ev = []
+    """抓 a～b（date）期間的所有事件 → ([(代號, 日期, 比例)], 每個來源是否都有回應)"""
+    ev, ok = [], True
     j = getj(f"https://www.twse.com.tw/rwd/zh/exRight/TWT49U?startDate={a:%Y%m%d}&endDate={b:%Y%m%d}&response=json")
+    ok &= j is not None
     time.sleep(3)
     for r in (j or {}).get("data", []) if (j or {}).get("stat") == "OK" else []:
         d, c, p0, p1 = roc(r[0]), str(r[1]).strip(), n(r[3]), n(r[4])
         if d and p0 and p1 and re.fullmatch(r"\d{4}|00\d{2,4}[A-Z]?", c):
             ev.append((c, d, p1 / p0))
     j = getj(f"https://www.twse.com.tw/rwd/zh/reducation/TWTAUU?startDate={a:%Y%m%d}&endDate={b:%Y%m%d}&response=json")
+    ok &= j is not None
     time.sleep(3)
     for r in (j or {}).get("data", []) if (j or {}).get("stat") == "OK" else []:
         d, c, p0, p1 = roc(r[0]), str(r[1]).strip(), n(r[3]), n(r[4])
@@ -62,6 +64,7 @@ def fetch_range(a, b):
     while s <= b:
         e = min(b, s + dt.timedelta(days=182))
         j = getj(f"https://www.tpex.org.tw/www/zh-tw/bulletin/exDailyQ?startDate={s:%Y/%m/%d}&endDate={e:%Y/%m/%d}&response=json")
+        ok &= j is not None
         time.sleep(3)
         t = ((j or {}).get("tables") or [{}])[0]
         for r in t.get("data", []):
@@ -69,7 +72,7 @@ def fetch_range(a, b):
             if d and p0 and p1 and re.fullmatch(r"\d{4}|00\d{2,4}[A-Z]?", c):
                 ev.append((c, d, p1 / p0))
         s = e + dt.timedelta(days=1)
-    return ev
+    return ev, ok
 
 
 def update(first_date):
@@ -89,21 +92,28 @@ def update(first_date):
     for y in range(y0, today.year):           # 過去完整年份只抓一次
         if str(y) not in db["done"]:
             ranges.append((str(y), dt.date(y, 1, 1), dt.date(y, 12, 31)))
-    ranges.append(("recent", today - dt.timedelta(days=60), today))  # 最近 2 個月每次都更新
+    # 今年：第一次要從 1/1 抓起（以前只抓最近 2 個月，今年較早的除權息會整段漏掉），之後每次更新最近 2 個月
+    recent = today - dt.timedelta(days=60)
+    if db.get("ytd") != str(today.year):
+        recent = min(recent, dt.date(today.year, 1, 1))
+    ranges.append(("recent", recent, today))
     seen = {(c, d) for c, l in db["ev"].items() for d, _ in l}
     t0 = time.time()
     for key, a, b in ranges:
         if time.time() - t0 > 300:
             print("  除權息資料時間到，剩下的下次再補", flush=True)
             break
-        got = fetch_range(a, b)
+        got, ok = fetch_range(a, b)
         for c, d, r in got:
             if (c, d) not in seen and 0.05 < r < 20:
                 db["ev"].setdefault(c, []).append([d, round(r, 6)])
                 seen.add((c, d))
-        if key != "recent" and got:
-            db["done"].append(key)
-        print(f"  除權息 {key}：{len(got)} 筆", flush=True)
+        if got and ok:                            # 有任何一個來源沒回應就不算抓完，下次再補
+            if key == "recent":
+                db["ytd"] = str(today.year)
+            else:
+                db["done"].append(key)
+        print(f"  除權息 {key}（{a}～{b}）：{len(got)} 筆{'' if ok else '，有來源沒回應，下次再補'}", flush=True)
     for c in db["ev"]:
         db["ev"][c].sort()
     os.makedirs("cache", exist_ok=True)
