@@ -10,7 +10,7 @@ import json, os, time, datetime as dt
 
 TW = dt.timezone(dt.timedelta(hours=8))
 H = 20  # 看之後幾個交易日
-VER = 34  # 回測程式版本；改版時自動重跑
+VER = 35  # 回測程式版本；改版時自動重跑
 
 
 def frames(series, dates):
@@ -630,6 +630,8 @@ COST = 0.00585   # 買賣手續費 0.1425%×2 ＋ 證交稅 0.3%
 LIQ = 0.2        # 日均成交金額至少 0.2 億（2,000 萬）才推薦
 TIERS = (("s", 0, 3), ("b", 3, 6), ("w", 6, 12))   # 依當天排名：前 3%、3～6%、6～12%
 STATES = (("green", 0, 15), ("yellow", 15, 25), ("red", 25, 40), ("black", 40, 101))   # 大盤燈號：全市場站上季線的比例
+DROP_W = 0.3                 # 買進順序＝模型排名 7 成 ＋ 近 20 日跌幅在當天名單裡的名次 3 成（跌多的先買）
+TOPN = (10, 25)              # 優先買進 10 檔、候補到第 25 檔
 GO = ("green2", "green", "rebound", "yellow")       # 可以進場的燈號
 LIGHTS = ("green2", "green", "rebound", "yellow", "red", "black")
 
@@ -642,6 +644,17 @@ CRASH_DD = None
 
 FIX_PLAN = (1.5, 0)          # 建議買進的停損（ATR 倍數）與目標（0＝不設）
 SKIP_F5, SKIP_D60 = 8, -12   # 建議買進的排除條件：外資 5 日買超占成交量超過 8%、離季線不到 12%
+
+
+def buy_order(L):
+    """L: [(模型排名 %, 近 20 日漲跌 或 None)] → 買進順序（索引由先到後）。同分的跌幅取平均名次，和 pandas rank(pct=True) 相同"""
+    import bisect
+    v = sorted(r for _, r in L if r is not None)
+    key = []
+    for rk, r in L:
+        pc = .5 if r is None else (bisect.bisect_left(v, r) + 1 + bisect.bisect_right(v, r)) / 2 / len(v)
+        key.append(rk / TIERS[-1][2] * (1 - DROP_W) + pc * DROP_W)
+    return sorted(range(len(L)), key=lambda i: key[i])
 
 
 def skip_why(x):
@@ -1371,9 +1384,15 @@ def plan_validate(sim, summ, X):
         print(f"  強化3 波段｜{e['from']}～{e['to']} {e['days']} 天 大盤最低 {e['minb']}%｜{e['n']} 筆 勝率 {e['win']}% 平均 {e['avg']}% 最多套牢 {e['mae']}%", flush=True)
     out["epi_win"] = [sum(1 for e in epi if (e["avg"] or 0) > 0), len(epi)]
     # 4. 資金模擬
+    # 買進順序：和 score_today 的 buy_order 相同
+    import pandas as pd
+    r20 = np.where(S_si >= 20, Cv[S_si, S_sj] / Cv[np.maximum(S_si - 20, 0), S_sj] - 1, np.nan)
+    pc = pd.Series(np.where(S_in, r20, np.nan)).groupby(S_si).rank(pct=True).fillna(.5).values
+    S_key = S_rank / TIERS[-1][2] * (1 - DROP_W) + pc * DROP_W
+
     def trades(mask):
         idx = np.flatnonzero(mask)
-        return [(int(S_si[i] + 1), int(S_si[i] + days[i]), float(ret[i]), int(S_sj[i]), float(S_rank[i]), float(entry[i])) for i in idx]
+        return [(int(S_si[i] + 1), int(S_si[i] + days[i]), float(ret[i]), int(S_sj[i]), float(S_key[i]), float(entry[i])) for i in idx]
     out["port"] = {}
     isin = lambda names: np.isin(code, names)[S_si] & S_in
     for name, m in (("rec", isin(["green2", "green", "rebound"])), ("agg", isin(list(GO))), ("best", isin(["green2", "rebound"])), ("all", S_in),
@@ -1595,7 +1614,7 @@ def score_today(series, dates, fund=None, ind=None, top=150, warn=None):
             pts.append([f["name"], round(p, 2), round(v, 2)])
         pr = max(0, min(100, bisect.bisect_right(m["q"], sc) - 1))
         out[c] = pr
-        rows.append({"c": c, "n": rs[-1][1], "m": rs[-1][2], "px": round(px, 2), "ch": round(x["ch"], 2), "ai": pr,
+        rows.append({"c": c, "n": rs[-1][1], "m": rs[-1][2], "px": round(px, 2), "ch": round(x["ch"], 2), "ai": pr, "r20": round((C[-1] / C[-21] - 1) * 100, 1) if len(C) > 20 and C[-21] else None,
                      "raw": round(sc, 2), "f5p": round(x["f5p"], 1) if "f5p" in x else None, "why": skip_why(x), "ic": (ind or {}).get(c, ""), "pts": sorted(pts, key=lambda z: -z[1])[:6],
                      "v20": round(v20), "pos": round(pos, 1), "atr": round(atr, 2), "amt": round(x["amt"], 2), "lo10": round(min(L[-10:]), 2), "d60": round(x["d60"], 1), "r60": round(x["r60"], 1), "dd": round(x["dd"], 1),
                      **{k: v for k, v in ((fund or {}).get("s", {}).get(c, {})).items() if k in ("pe", "dy", "pb", "rvy", "fs", "ts", "mb20")}})
@@ -1618,9 +1637,17 @@ def score_today(series, dates, fund=None, ind=None, top=150, warn=None):
             if lo <= rk < hi:
                 r["tier"] = name
         if "tier" in r:
+            r["_rk"] = rk
             r["stop"] = round(r["px"] - ks * r["atr"], 2)
             r["tgt"] = round(r["px"] + kt * r["atr"], 2) if kt else None
             r["nc"] = round(r["px"] + r["atr"], 2)       # 不追價：隔天開盤高於這個價就不買
+    # 買進順序與分組：第 1～10 檔優先買進（s）、到第 25 檔候補（b）、其餘觀察（w）
+    pick = [r for r in liquid if "tier" in r]
+    for k, i in enumerate(buy_order([(r["_rk"], r["r20"]) for r in pick])):
+        pick[i]["ord"] = k + 1
+        pick[i]["tier"] = "s" if k < TOPN[0] else "b" if k < TOPN[1] else "w"
+    for r in pick:
+        del r["_rk"]
     mn10 = min([x[1] for x in bh[-10:]] + [breadth]) if bh else breadth
     state = light_state(breadth, mn10)
     crash = {"on": False}
