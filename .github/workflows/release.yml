@@ -1,0 +1,17 @@
+name: 發佈安裝檔
+on:
+  push:
+    branches: [apk]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: gh release view latest --repo ${{ github.repository }} >/dev/null 2>&1 || gh release create latest --target main --title "股市智多星 安裝檔" --notes "下載 stock-app.apk 安裝" --repo ${{ github.repository }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: gh release upload latest stock-app.apk version.json --clobber --repo ${{ github.repository }}
+        env:
+          GH_TOKEN: ${{ github.token }}
